@@ -208,7 +208,7 @@ rgb_pro_pwr: rgb_pro_pwr {
 
 An area heatmap. Each press warms a round zone centred on the key
 (`CONFIG_RGB_PRO_HEAT_RADIUS`), and heat adds up the more you type there:
-blue → green → yellow → red → white-hot. Areas you stop using cool back to
+blue → green → yellow → red. Areas you stop using cool back to
 blue; the effect speed sets how fast they cool. Typing Heatmap (#28), by
 contrast, only lights the exact key and fades within a second.
 

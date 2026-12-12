@@ -157,8 +157,7 @@ static void e_typing_heatmap(void) {
  * Area heatmap: every press drops a soft round blob of heat centred on the
  * key, so the neighbours warm up too. Heat adds up across presses and cools
  * slowly, so a zone you keep typing on climbs from blue through green and
- * yellow to red, and finally white-hot; zones you leave alone cool back to
- * blue. Unlike e_typing_heatmap(), which is per key and only shows the last
+ * yellow to red; zones you leave alone cool back to blue. Unlike e_typing_heatmap(), which is per key and only shows the last
  * ~0.7 s, this one integrates how much you have been typing in each area.
  *
  * heat[] is 0..HEAT_MAX per LED. Speed controls cooling (higher = faster):
@@ -213,15 +212,8 @@ static void e_heat_zone(void) {
 
         uint32_t t = h * 255 / HEAT_MAX; /* 0..255 */
 
-        /* Hue: blue (240) cold -> red (0) at ~85 %. */
-        uint32_t tc = t < 216 ? t : 216;
-        uint16_t hue = 240 - (240 * tc / 216);
-
-        /* Above ~85 % desaturate towards white-hot. */
-        uint8_t sat = state.sat;
-        if (t > 216) {
-            sat = (uint32_t)state.sat * (255 - t) / (255 - 216);
-        }
+        /* Hue: blue (240) cold -> red (0) at full heat; red is the top. */
+        uint16_t hue = 240 - (240 * t / 255);
 
         /* Cold background stays dim; brightness ramps up over the first
          * quarter of the heat range so even a lightly warmed zone shows. */
@@ -229,7 +221,7 @@ static void e_heat_zone(void) {
         uint32_t tv = t < 64 ? t : 64;
         uint8_t v = v_min + (state.brt - v_min) * tv / 64;
 
-        pixels[i] = rgbp_hsb(hue, sat, v);
+        pixels[i] = rgbp_hsb(hue, state.sat, v);
     }
 }
 
