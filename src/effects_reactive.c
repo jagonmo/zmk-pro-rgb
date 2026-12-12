@@ -8,6 +8,8 @@
  *      spatial effects (wide/cross/nexus/splash) that radiate from the key.
  */
 
+#include <string.h>
+
 #include <zmk_vfx_pro_rgb/effects.h>
 
 #define NKEYS RGB_PRO_KEYS
@@ -18,9 +20,16 @@ struct press { uint8_t led; int64_t ms; bool used; };
 static struct press hist[HIST];
 static uint8_t hist_head;
 
+static void heat_deposit(uint8_t src); /* fwd, see "Heat zone" below */
+
 /* Called by the core listener path via this helper (see note in core). */
 void rgbp_reactive_note_press(uint8_t led); /* fwd */
 void rgbp_reactive_note_press(uint8_t led) {
+    /* Only accumulate while the effect is showing, so heat never builds up
+     * invisibly in the background and greets you when you switch to it. */
+    if (state.effect == RGB_PRO_EFF_HEAT_ZONE) {
+        heat_deposit(led);
+    }
     hist[hist_head].led = led;
     /* Wall-clock, not state.phase: phase rewinds when the direction is
      * reversed and resets on a random effect change, both of which would
@@ -144,6 +153,86 @@ static void e_typing_heatmap(void) {
     }
 }
 
+/* ---- Heat zone ----
+ * Area heatmap: every press drops a soft round blob of heat centred on the
+ * key, so the neighbours warm up too. Heat adds up across presses and cools
+ * slowly, so a zone you keep typing on climbs from blue through green and
+ * yellow to red, and finally white-hot; zones you leave alone cool back to
+ * blue. Unlike e_typing_heatmap(), which is per key and only shows the last
+ * ~0.7 s, this one integrates how much you have been typing in each area.
+ *
+ * heat[] is 0..HEAT_MAX per LED. Speed controls cooling (higher = faster):
+ * at the 33 ms default tick, speed 1 halves in ~23 s, speed 4 in ~6 s,
+ * speed 10 in ~2.3 s. */
+#define HEAT_MAX   0xFFFFu
+#define HEAT_R2    (CONFIG_RGB_PRO_HEAT_RADIUS * CONFIG_RGB_PRO_HEAT_RADIUS)
+#define HEAT_GAIN  ((uint32_t)HEAT_MAX * CONFIG_RGB_PRO_HEAT_GAIN / 100)
+
+static uint16_t heat[NKEYS];
+static int64_t heat_last_ms;
+
+/* A gap means the effect was switched away, turned off or slept: start
+ * cold instead of showing a stale map. Checked from both the press path
+ * and the render path, so the press that wakes the board still counts. */
+static void heat_check_stale(void) {
+    int64_t now = k_uptime_get();
+    if (now - heat_last_ms > 1000) {
+        memset(heat, 0, sizeof(heat));
+    }
+    heat_last_ms = now;
+}
+
+static void heat_deposit(uint8_t src) {
+    heat_check_stale();
+    for (int i = 0; i < NKEYS; i++) {
+        int dc = (int)led_col[i] - led_col[src];
+        int dr = (int)led_row[i] - led_row[src];
+        int d2 = dc * dc + dr * dr;
+        if (d2 >= HEAT_R2) {
+            continue;
+        }
+        /* 1 - d²/R²: full at the key, smooth falloff to 0 at the radius. */
+        uint32_t add = HEAT_GAIN * (uint32_t)(HEAT_R2 - d2) / HEAT_R2;
+        uint32_t h = heat[i] + add;
+        heat[i] = h > HEAT_MAX ? HEAT_MAX : (uint16_t)h;
+    }
+}
+
+static void e_heat_zone(void) {
+    heat_check_stale();
+
+    for (int i = 0; i < NKEYS; i++) {
+        uint32_t h = heat[i];
+
+        /* Exponential cooling plus 1 so it actually reaches zero. */
+        if (h) {
+            uint32_t d = h * state.speed / 1024 + 1;
+            h = h > d ? h - d : 0;
+            heat[i] = (uint16_t)h;
+        }
+
+        uint32_t t = h * 255 / HEAT_MAX; /* 0..255 */
+
+        /* Hue: blue (240) cold -> red (0) at ~85 %. */
+        uint32_t tc = t < 216 ? t : 216;
+        uint16_t hue = 240 - (240 * tc / 216);
+
+        /* Above ~85 % desaturate towards white-hot. */
+        uint8_t sat = state.sat;
+        if (t > 216) {
+            sat = (uint32_t)state.sat * (255 - t) / (255 - 216);
+        }
+
+        /* Cold background stays dim; brightness ramps up over the first
+         * quarter of the heat range so even a lightly warmed zone shows. */
+        uint32_t v_min = state.brt / 10;
+        uint32_t tv = t < 64 ? t : 64;
+        uint8_t v = v_min + (state.brt - v_min) * tv / 64;
+
+        pixels[i] = rgbp_hsb(hue, sat, v);
+    }
+}
+
 /* Digital rain: green columns with falling bright heads. */
 static void e_digital_rain(void) {
     for (int i = 0; i < NKEYS; i++) {
@@ -172,6 +261,7 @@ void rgbp_render_reactive(enum rgb_pro_effect eff) {
     case RGB_PRO_EFF_SOLID_REACTIVE:            e_reactive(); break;
     case RGB_PRO_EFF_SOLID_REACTIVE_CROSS:      e_spatial(1, true,  false); break;
     case RGB_PRO_EFF_SPLASH:                    e_spatial(3, true,  false); break;
+    case RGB_PRO_EFF_HEAT_ZONE:                 e_heat_zone(); break;
     default: {
         struct led_rgb base = rgbp_hsb(state.hue, state.sat, state.brt / 6);
         for (int i = 0; i < NKEYS; i++) {

@@ -3,7 +3,7 @@ menuconfig RGB_PRO
     select LED_STRIP
     help
       Per-key reactive RGB system for ZMK keyboards with WS2812 addressable
-      LEDs. Replaces the stock RGB underglow with 36 animated effects.
+      LEDs. Replaces the stock RGB underglow with 37 animated effects.
       Requires a board-specific LED mapping header.
 
 if RGB_PRO
@@ -68,6 +68,24 @@ config RGB_PRO_REACTIVE_DECAY
     help
       How fast a reactive key fades after being pressed.
       Higher values = faster fade-out.
+
+config RGB_PRO_HEAT_RADIUS
+    int "Heat Zone: radius of the warmed area (keys)"
+    default 3
+    range 1 10
+    help
+      How far, in key units, a single press warms its neighbours in the
+      Heat Zone effect. Heat falls off smoothly from the pressed key to
+      zero at this distance.
+
+config RGB_PRO_HEAT_GAIN
+    int "Heat Zone: heat added per press (% of maximum)"
+    default 4
+    range 1 100
+    help
+      Heat a press adds at its own key, as a percentage of the maximum.
+      Lower values need more typing to reach red/white-hot. Cooling speed
+      follows the effect speed (RGBP_SPI / RGBP_SPD).
 
 # --- Idle ---
 
