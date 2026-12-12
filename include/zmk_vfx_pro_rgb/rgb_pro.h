@@ -19,7 +19,7 @@
 #define RGB_PRO_CMD_DIR_TOG  12  /* reverse animation direction */
 #define RGB_PRO_CMD_DIR_FWD  13
 #define RGB_PRO_CMD_DIR_REV  14
-#define RGB_PRO_CMD_FAV_SAVE  15  /* save current look as favourite */
-#define RGB_PRO_CMD_FAV_CLEAR 16  /* forget the favourite */
+#define RGB_PRO_CMD_FAV_SAVE  17  /* save current look as favourite */
+#define RGB_PRO_CMD_FAV_CLEAR 18  /* forget the favourite */
 
 int rgb_pro_command(uint8_t cmd, uint8_t param);

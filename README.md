@@ -141,8 +141,8 @@ behaviors {
 #define RGBP_BRD 8   /* brightness down */
 #define RGBP_SPI 9   /* speed up */
 #define RGBP_SPD 10  /* speed down */
-#define RGBP_FSV 15  /* save favourite */
-#define RGBP_FCL 16  /* clear favourite */
+#define RGBP_FSV 17  /* save favourite */
+#define RGBP_FCL 18  /* clear favourite */
 
 &rgb_pro RGBP_TOG 0   /* toggle RGB */
 &rgb_pro RGBP_EFF 0   /* next effect */
