@@ -84,7 +84,7 @@ config RGB_PRO_HEAT_GAIN
     range 1 100
     help
       Heat a press adds at its own key, as a percentage of the maximum.
-      Lower values need more typing to reach red/white-hot. Cooling speed
+      Lower values need more typing to reach red. Cooling speed
       follows the effect speed (RGBP_SPI / RGBP_SPD).
 
 config RGB_PRO_FAVORITE
