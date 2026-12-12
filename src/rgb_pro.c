@@ -13,6 +13,7 @@
 #include <zephyr/drivers/regulator.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/random/random.h>
+#include <zephyr/settings/settings.h>
 
 #include <zmk/event_manager.h>
 #include <zmk/events/position_state_changed.h>
@@ -117,6 +118,128 @@ uint8_t rgbp_sin8(uint8_t theta) {
     return sin8_lut[theta];
 }
 
+/* ---- Favourite pattern ----
+ * One saved snapshot of the look (effect, colour, brightness, speed,
+ * direction) kept in flash through Zephyr settings. When present it is
+ * restored at boot and on every idle wake, taking the place of the random
+ * pick. Saving or clearing flashes the whole board green or red once so
+ * there is visible confirmation. */
+#if IS_ENABLED(CONFIG_RGB_PRO_FAVORITE)
+#define FAV_VERSION 1
+struct rgb_pro_fav {
+    uint8_t version;
+    uint8_t effect;
+    uint16_t hue;
+    uint8_t sat;
+    uint8_t brt;
+    uint8_t speed;
+    int8_t dir;
+};
+static struct rgb_pro_fav fav;
+static bool fav_valid;
+
+static bool fav_apply(void) {
+    if (!fav_valid) return false;
+    state.effect = (enum rgb_pro_effect)fav.effect;
+    state.hue    = fav.hue;
+    state.sat    = fav.sat;
+    state.brt    = fav.brt;
+    state.speed  = fav.speed;
+    state.dir    = fav.dir;
+    state.phase  = 0;
+    return true;
+}
+
+static bool fav_check(const struct rgb_pro_fav *f) {
+    return f->version == FAV_VERSION && f->effect < RGB_PRO_EFF_NUM &&
+           f->hue < 360 && f->sat <= 100 && f->brt <= 100 &&
+           f->speed >= 1 && f->speed <= 10 && (f->dir == 1 || f->dir == -1);
+}
+
+/* Flash writes can block, so they run from a work item instead of the
+ * key event path. */
+static bool fav_pending_delete;
+static void fav_save_work_handler(struct k_work *work) {
+    ARG_UNUSED(work);
+    int rc = fav_pending_delete ? settings_delete("rgb_pro/fav")
+                                : settings_save_one("rgb_pro/fav", &fav, sizeof(fav));
+    if (rc) LOG_ERR("favourite %s failed: %d", fav_pending_delete ? "clear" : "save", rc);
+}
+static K_WORK_DEFINE(fav_save_work, fav_save_work_handler);
+
+static int fav_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg) {
+    const char *next;
+    if (settings_name_steq(name, "fav", &next) && !next) {
+        struct rgb_pro_fav f;
+        if (len != sizeof(f)) return -EINVAL;
+        int rc = read_cb(cb_arg, &f, sizeof(f));
+        if (rc < 0) return rc;
+        if (fav_check(&f)) {
+            fav = f;
+            fav_valid = true;
+        }
+        return 0;
+    }
+    return -ENOENT;
+}
+
+/* Runs at the end of settings_load() in ZMK's main(), after our SYS_INIT
+ * has already rolled a random effect, so the favourite wins at boot. */
+static int fav_settings_commit(void) {
+    fav_apply();
+    return 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(rgb_pro, "rgb_pro", NULL, fav_settings_set, fav_settings_commit,
+                               NULL);
+
+/* Confirmation flash: two short blinks over the whole board. */
+static int64_t fav_flash_start;
+static uint16_t fav_flash_hue;
+#define FAV_FLASH_MS 600
+
+static void fav_flash(uint16_t hue) {
+    fav_flash_hue = hue;
+    fav_flash_start = k_uptime_get();
+}
+
+static void fav_render_flash(void) {
+    if (!fav_flash_start) return;
+    int64_t t = k_uptime_get() - fav_flash_start;
+    if (t >= FAV_FLASH_MS) { fav_flash_start = 0; return; }
+    /* on 0-150, off 150-300, on 300-450, off 450-600 */
+    bool lit = (t / 150) % 2 == 0;
+    struct led_rgb c = lit ? rgbp_hsb(fav_flash_hue, 100, MAX(state.brt, 30))
+                           : (struct led_rgb){0, 0, 0};
+    for (int i = 0; i < NKEYS; i++) pixels[i] = c;
+}
+
+static void fav_save(void) {
+    fav = (struct rgb_pro_fav){
+        .version = FAV_VERSION,
+        .effect  = (uint8_t)state.effect,
+        .hue     = state.hue,
+        .sat     = state.sat,
+        .brt     = state.brt,
+        .speed   = state.speed,
+        .dir     = state.dir,
+    };
+    fav_valid = true;
+    fav_pending_delete = false;
+    k_work_submit(&fav_save_work);
+    fav_flash(120); /* green */
+}
+
+static void fav_clear(void) {
+    fav_valid = false;
+    fav_pending_delete = true;
+    k_work_submit(&fav_save_work);
+    fav_flash(0); /* red */
+}
+#else
+static bool fav_apply(void) { return false; }
+#endif /* CONFIG_RGB_PRO_FAVORITE */
+
 /* ---- Reactive decay ---- */
 static void decay_reactive(void) {
     for (int i = 0; i < NKEYS; i++) {
@@ -148,6 +271,9 @@ static void rgb_pro_tick(struct k_work *work) {
         render_current();
     decay_reactive();
     rgbp_render_overlays();
+#if IS_ENABLED(CONFIG_RGB_PRO_FAVORITE)
+    fav_render_flash();
+#endif
     led_strip_update_rgb(led_strip, pixels, STRIP_NUM);
     state.phase += (int16_t)(state.speed * state.dir);
     k_work_reschedule(&rgb_pro_work, K_MSEC(CONFIG_RGB_PRO_TICK_MS));
@@ -194,6 +320,10 @@ int rgb_pro_command(uint8_t cmd, uint8_t param) {
     case RGB_PRO_CMD_DIR_TOG:  state.dir = -state.dir; break;
     case RGB_PRO_CMD_DIR_FWD:  state.dir = 1; break;
     case RGB_PRO_CMD_DIR_REV:  state.dir = -1; break;
+#if IS_ENABLED(CONFIG_RGB_PRO_FAVORITE)
+    case RGB_PRO_CMD_FAV_SAVE:  fav_save(); break;
+    case RGB_PRO_CMD_FAV_CLEAR: fav_clear(); break;
+#endif
     default: return -ENOTSUP;
     }
     state.on ? start_anim() : stop_anim();
@@ -266,11 +396,14 @@ static int rgb_pro_activity_listener(const zmk_event_t *eh) {
     static bool was_active = true;
     bool now_active = (ev->state == ZMK_ACTIVITY_ACTIVE);
 
-#if IS_ENABLED(CONFIG_RGB_PRO_RANDOM_ON_WAKE)
     if (now_active && !was_active) {
-        randomize_effect();
-    }
+        /* A saved favourite takes the place of the random pick. */
+        if (!fav_apply()) {
+#if IS_ENABLED(CONFIG_RGB_PRO_RANDOM_ON_WAKE)
+            randomize_effect();
 #endif
+        }
+    }
     was_active = now_active;
 
 #if IS_ENABLED(CONFIG_RGB_PRO_AUTO_OFF_IDLE)

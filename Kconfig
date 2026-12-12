@@ -87,6 +87,16 @@ config RGB_PRO_HEAT_GAIN
       Lower values need more typing to reach red/white-hot. Cooling speed
       follows the effect speed (RGBP_SPI / RGBP_SPD).
 
+config RGB_PRO_FAVORITE
+    bool "Favourite pattern saved to flash"
+    default y
+    depends on SETTINGS
+    help
+      Adds RGBP_FSV (save the current effect, colour, brightness, speed
+      and direction as the favourite) and RGBP_FCL (forget it). A saved
+      favourite is restored at boot and on every idle wake, and takes
+      priority over RGB_PRO_RANDOM_ON_WAKE.
+
 # --- Idle ---
 
 config RGB_PRO_POSITION_OFFSET

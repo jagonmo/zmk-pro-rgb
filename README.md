@@ -141,6 +141,8 @@ behaviors {
 #define RGBP_BRD 8   /* brightness down */
 #define RGBP_SPI 9   /* speed up */
 #define RGBP_SPD 10  /* speed down */
+#define RGBP_FSV 15  /* save favourite */
+#define RGBP_FCL 16  /* clear favourite */
 
 &rgb_pro RGBP_TOG 0   /* toggle RGB */
 &rgb_pro RGBP_EFF 0   /* next effect */
@@ -219,6 +221,37 @@ Effects that paint from a single base colour (solid, breathing, the band and
 reactive families, ...) also get a random hue. Rainbow-style effects (the
 cycle family, flag, hue wave, ...) build their own palette, so only the
 effect changes for those.
+
+## Favourite pattern
+
+`RGBP_FSV` saves what is showing right now (effect, colour, saturation,
+brightness, speed and direction) to flash; `RGBP_FCL` forgets it. The board
+blinks green twice on save and red twice on clear. While a favourite is
+saved it comes back at power-on and after every idle wake, in place of the
+random pick from `CONFIG_RGB_PRO_RANDOM_ON_WAKE`. You can still change
+effects freely; the favourite returns at the next wake.
+
+Tap to save, hold to clear, on one key:
+
+```dts
+/ {
+    behaviors {
+        rgbfav: rgbfav {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "tap-preferred";
+            tapping-term-ms = <800>;
+            bindings = <&rgb_pro>, <&rgb_pro>;
+        };
+    };
+};
+
+/* in a layer: hold param first, tap param second */
+&rgbfav RGBP_FCL RGBP_FSV
+```
+
+Needs `CONFIG_SETTINGS` (on by default with ZMK Bluetooth). Turn the feature
+off with `CONFIG_RGB_PRO_FAVORITE=n`.
 
 ## Split keyboards
 
@@ -393,6 +426,7 @@ The report descriptor and report layouts are Microsoft's, from
 | `CONFIG_RGB_PRO_START_ON`       | y       | Start with RGB on                 |
 | `CONFIG_RGB_PRO_AUTO_OFF_IDLE`  | y       | Turn off when idle                |
 | `CONFIG_RGB_PRO_RANDOM_ON_WAKE` | n       | Random effect after each idle wake |
+| `CONFIG_RGB_PRO_FAVORITE`       | y       | Save/clear a favourite pattern    |
 | `CONFIG_RGB_PRO_CAPS_INDICATOR` | n       | Enable caps-lock overlay          |
 | `CONFIG_RGB_PRO_CAPS_KEY`       | 0       | Key position of the caps key      |
 | `CONFIG_RGB_PRO_CAPS_R/G/B`     | 0/255/0 | Caps indicator colour             |
