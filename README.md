@@ -3,7 +3,7 @@
 > Module name: `zmk-vfx-pro-rgb` &nbsp;•&nbsp; Repository: `zmk-pro-rgb`
 
 A ZMK module that replaces the stock RGB underglow with a full **per-key
-reactive RGB system**, featuring 36 animated effects ported from QMK's
+reactive RGB system**, featuring 37 animated effects ported from QMK's
 RGB Matrix.
 
 Designed to be **reusable across any ZMK keyboard** with WS2812/SK6812
@@ -13,7 +13,7 @@ itself is hardware-agnostic.
 
 ## Features
 
-- **36 effects** — base patterns, animated, per-key reactive, and custom
+- **37 effects** — base patterns, animated, per-key reactive, and custom
 - **Per-key reactivity** — splash, cross, heatmap, digital rain
 - **Status overlays** — caps lock, BLE/USB output, active profile, battery
 - **Windows Dynamic Lighting** — optional HID LampArray over USB, no vendor software
@@ -197,9 +197,18 @@ rgb_pro_pwr: rgb_pro_pwr {
 | 31 | Solid Reactive          | Reactive |
 | 32 | Solid Reactive Cross    | Reactive |
 | 33 | Splash                  | Reactive |
-| 34 | Flag                    | Extra    |
-| 35 | Layer Color             | Extra    |
-| 36 | Complement              | Extra    |
+| 34 | Heat Zone               | Reactive |
+| 35 | Flag                    | Extra    |
+| 36 | Layer Color             | Extra    |
+| 37 | Complement              | Extra    |
+
+### Heat Zone
+
+An area heatmap. Each press warms a round zone centred on the key
+(`CONFIG_RGB_PRO_HEAT_RADIUS`), and heat adds up the more you type there:
+blue → green → yellow → red → white-hot. Areas you stop using cool back to
+blue; the effect speed sets how fast they cool. Typing Heatmap (#28), by
+contrast, only lights the exact key and fades within a second.
 
 ## Random on wake
 
@@ -379,6 +388,8 @@ The report descriptor and report layouts are Microsoft's, from
 | `CONFIG_RGB_PRO_BRT_STEP`       | 10      | Brightness step per press         |
 | `CONFIG_RGB_PRO_HUE_STEP`       | 15      | Hue step (degrees)                |
 | `CONFIG_RGB_PRO_REACTIVE_DECAY` | 12      | Reactive fade speed               |
+| `CONFIG_RGB_PRO_HEAT_RADIUS`    | 3       | Heat Zone radius (keys)           |
+| `CONFIG_RGB_PRO_HEAT_GAIN`      | 4       | Heat Zone heat per press (%)      |
 | `CONFIG_RGB_PRO_START_ON`       | y       | Start with RGB on                 |
 | `CONFIG_RGB_PRO_AUTO_OFF_IDLE`  | y       | Turn off when idle                |
 | `CONFIG_RGB_PRO_RANDOM_ON_WAKE` | n       | Random effect after each idle wake |

@@ -76,6 +76,7 @@ enum rgb_pro_effect {
     RGB_PRO_EFF_SOLID_REACTIVE,
     RGB_PRO_EFF_SOLID_REACTIVE_CROSS,
     RGB_PRO_EFF_SPLASH,
+    RGB_PRO_EFF_HEAT_ZONE,
 
     /* Custom extras */
     RGB_PRO_EFF_FLAG,
