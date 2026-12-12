@@ -19,6 +19,8 @@
 #define RGB_PRO_CMD_DIR_TOG  12  /* reverse animation direction */
 #define RGB_PRO_CMD_DIR_FWD  13
 #define RGB_PRO_CMD_DIR_REV  14
+#define RGB_PRO_CMD_FAV_SAVE  17  /* save current look as favourite */
+#define RGB_PRO_CMD_FAV_CLEAR 18  /* forget the favourite */
 
 /* Sent by the dongle to the keyboard, never bound to a key. They only store
  * state for the status/battery overlays and must not start or stop the
