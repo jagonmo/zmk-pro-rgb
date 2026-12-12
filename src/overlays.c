@@ -66,6 +66,7 @@ static inline bool double_pulse(uint16_t on_ms, uint16_t gap_ms, uint16_t pause_
 #define RED   ((struct led_rgb){255, 0, 0})
 #define GREEN ((struct led_rgb){0, 255, 0})
 #define BLUE  ((struct led_rgb){0, 0, 255})
+#define PURPLE ((struct led_rgb){160, 0, 255}) /* red + blue: receiver dongle */
 #define DIM_W ((struct led_rgb){12, 12, 12})
 
 /* ---- State received from the dongle (used on a peripheral behind one) ---- */
@@ -166,6 +167,7 @@ static void scroll_overlay(void) {}
 #if defined(CONFIG_RGB_PRO_STATUS_OVERLAY) && RGB_PRO_HAS_LAYER_STATE
 struct status_view {
     bool usb;     /* selected output is USB */
+    bool dongle;  /* output is BLE to the receiver dongle */
     int active;   /* active BLE profile */
     int state;    /* RGB_PRO_BT_* */
 };
@@ -174,6 +176,11 @@ static struct status_view status_now(void) {
 #if RGB_PRO_IS_CENTRAL
     struct status_view v;
     v.usb = zmk_endpoint_get_selected().transport == ZMK_TRANSPORT_USB;
+#if defined(CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE)
+    v.dongle = !v.usb && rgbp_lamp_remote_dongle_active();
+#else
+    v.dongle = false;
+#endif
     v.active = zmk_ble_active_profile_index();
     v.state = zmk_ble_active_profile_is_connected() ? RGB_PRO_BT_CONNECTED
             : zmk_ble_active_profile_is_open()      ? RGB_PRO_BT_OPEN
@@ -182,6 +189,7 @@ static struct status_view status_now(void) {
 #else
     uint8_t s = synced_status;
     return (struct status_view){.usb = RGB_PRO_STATUS_USB(s),
+                                .dongle = false,
                                 .active = RGB_PRO_STATUS_PROFILE(s),
                                 .state = RGB_PRO_STATUS_STATE(s)};
 #endif
@@ -193,8 +201,8 @@ static void status_overlay(void) {
     bool on = blink(CONFIG_RGB_PRO_STATUS_BLINK_MS);
     struct status_view sv = status_now();
 
-    /* Output selector: blue = BLE, red = USB. */
-    paint_key(CONFIG_RGB_PRO_STATUS_OUT_KEY, sv.usb ? RED : BLUE);
+    /* Output selector: blue = BLE, red = USB, purple = receiver dongle. */
+    paint_key(CONFIG_RGB_PRO_STATUS_OUT_KEY, sv.usb ? RED : sv.dongle ? PURPLE : BLUE);
 
     /* Profile keys. Only the active profile's real state is queryable
      * through ZMK's public API; the rest are shown dim. */
@@ -205,7 +213,7 @@ static void status_overlay(void) {
         if (i != sv.active) {
             c = DIM_W;
         } else if (sv.state == RGB_PRO_BT_CONNECTED) {
-            c = BLUE;                       /* connected: solid blue */
+            c = sv.dongle ? PURPLE : BLUE;  /* connected: solid (purple = dongle) */
         } else if (sv.state == RGB_PRO_BT_OPEN) {
             c = on ? GREEN : OFF;           /* unpaired: blinking green */
         } else {

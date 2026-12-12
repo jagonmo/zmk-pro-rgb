@@ -129,6 +129,20 @@ BT_CONN_CB_DEFINE(rgbp_lamp_conn_cb) = {
     .disconnected = disconnected,
 };
 
+/* ---- Is the dongle the current output? (status overlay) ---- */
+bool rgbp_lamp_remote_dongle_active(void) {
+    if (zmk_endpoint_get_selected().transport != ZMK_TRANSPORT_BLE ||
+        !zmk_ble_active_profile_is_connected()) {
+        return false;
+    }
+    const bt_addr_le_t *active_profile = zmk_ble_active_profile_addr();
+
+    k_spinlock_key_t key = k_spin_lock(&lr_lock);
+    bool dongle = host_known && active_profile && bt_addr_le_cmp(active_profile, &host_addr) == 0;
+    k_spin_unlock(&lr_lock, key);
+    return dongle;
+}
+
 /* ---- Renderer hook (called from the tick in rgb_pro.c) ---- */
 bool rgbp_lamp_array_render(void) {
     /* Only while the dongle is where the keystrokes go. */

@@ -369,7 +369,9 @@ Shown while a chosen layer is held:
 |-----|-------|--------|
 | Output toggle | BLE selected | Solid blue |
 | Output toggle | USB selected | Solid red |
+| Output toggle | Receiver dongle (needs `CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE`) | Solid purple |
 | Active profile | Connected | Solid blue |
+| Active profile | Connected to the receiver dongle | Solid purple |
 | Active profile | Paired, disconnected | Blinking blue |
 | Active profile | Not paired | Blinking green |
 | Other profiles | — | Dim white |
