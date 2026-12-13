@@ -165,10 +165,11 @@ bool rgbp_lamp_array_render(void);
 #endif
 
 #if defined(CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE)
-/* True while keystrokes go to the receiver dongle: Bluetooth output, and the
- * active profile is the dongle that has been talking to the lamp service
- * (it writes as soon as it connects). Used by the status overlay. */
-bool rgbp_lamp_remote_dongle_active(void);
+/* Whether the chosen output is the receiver dongle: Bluetooth selected and
+ * the active profile is the dongle's address (learned from its first
+ * lamp-service write and kept in flash). Used by the status overlay. */
+enum { RGBP_DONGLE_NO, RGBP_DONGLE_CONNECTED, RGBP_DONGLE_DISCONNECTED };
+int rgbp_lamp_remote_dongle_state(void);
 #endif
 
 /* Record a key press for spatial reactive effects. */

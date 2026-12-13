@@ -22,6 +22,7 @@
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/uuid.h>
+#include <zephyr/settings/settings.h>
 
 #include <zmk/ble.h>
 #include <zmk/endpoints.h>
@@ -43,12 +44,51 @@ static bool autonomous = true;
 static bool host_known;
 static bt_addr_le_t host_addr; /* the dongle that is writing */
 
+/* The dongle's address, remembered across disconnects and reboots (unlike
+ * host_addr, which is dropped when the link goes down), so the status
+ * overlay can tell "dongle profile, dongle off" from an ordinary profile. */
+static bool dongle_known;
+static bt_addr_le_t dongle_addr;
+
+static void dongle_save_work_handler(struct k_work *work) {
+    ARG_UNUSED(work);
+    bt_addr_le_t a;
+    k_spinlock_key_t key = k_spin_lock(&lr_lock);
+    bt_addr_le_copy(&a, &dongle_addr);
+    k_spin_unlock(&lr_lock, key);
+    int rc = settings_save_one("rgbp_dongle/addr", &a, sizeof(a));
+    if (rc) LOG_WRN("saving dongle address failed (%d)", rc);
+}
+static K_WORK_DEFINE(dongle_save_work, dongle_save_work_handler);
+
+static int dongle_settings_set(const char *name, size_t len, settings_read_cb read_cb,
+                               void *cb_arg) {
+    const char *next;
+    if (!settings_name_steq(name, "addr", &next) || next) return -ENOENT;
+    if (len != sizeof(bt_addr_le_t)) return 0;
+    bt_addr_le_t a;
+    int rc = read_cb(cb_arg, &a, sizeof(a));
+    if (rc < 0) return rc;
+    k_spinlock_key_t key = k_spin_lock(&lr_lock);
+    bt_addr_le_copy(&dongle_addr, &a);
+    dongle_known = true;
+    k_spin_unlock(&lr_lock, key);
+    return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(rgbp_dongle, "rgbp_dongle", NULL, dongle_settings_set, NULL, NULL);
+
+/* Called with lr_lock held. */
 static void note_writer(struct bt_conn *conn) {
     const bt_addr_le_t *dst = bt_conn_get_dst(conn);
 
     if (!host_known || bt_addr_le_cmp(dst, &host_addr) != 0) {
         bt_addr_le_copy(&host_addr, dst);
         host_known = true;
+    }
+    if (!dongle_known || bt_addr_le_cmp(dst, &dongle_addr) != 0) {
+        bt_addr_le_copy(&dongle_addr, dst);
+        dongle_known = true;
+        k_work_submit(&dongle_save_work); /* flash write off the BT thread */
     }
 }
 
@@ -129,18 +169,21 @@ BT_CONN_CB_DEFINE(rgbp_lamp_conn_cb) = {
     .disconnected = disconnected,
 };
 
-/* ---- Is the dongle the current output? (status overlay) ---- */
-bool rgbp_lamp_remote_dongle_active(void) {
-    if (zmk_endpoint_get_selected().transport != ZMK_TRANSPORT_BLE ||
-        !zmk_ble_active_profile_is_connected()) {
-        return false;
+/* ---- Is the dongle the chosen output? (status overlay) ---- */
+int rgbp_lamp_remote_dongle_state(void) {
+    if (zmk_endpoint_get_preferred_transport() != ZMK_TRANSPORT_BLE) {
+        return RGBP_DONGLE_NO;
     }
     const bt_addr_le_t *active_profile = zmk_ble_active_profile_addr();
 
     k_spinlock_key_t key = k_spin_lock(&lr_lock);
-    bool dongle = host_known && active_profile && bt_addr_le_cmp(active_profile, &host_addr) == 0;
+    bool dongle = dongle_known && active_profile &&
+                  bt_addr_le_cmp(active_profile, &dongle_addr) == 0;
     k_spin_unlock(&lr_lock, key);
-    return dongle;
+
+    if (!dongle) return RGBP_DONGLE_NO;
+    return zmk_ble_active_profile_is_connected() ? RGBP_DONGLE_CONNECTED
+                                                 : RGBP_DONGLE_DISCONNECTED;
 }
 
 /* ---- Renderer hook (called from the tick in rgb_pro.c) ---- */

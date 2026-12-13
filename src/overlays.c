@@ -33,8 +33,15 @@
 #include <zmk/ble.h>
 #endif
 
-#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR)
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN)
 #include <zmk/battery.h>
+#endif
+#if (IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN)) && \
+    IS_ENABLED(CONFIG_ZMK_USB)
+#include <zmk/usb.h>
+#define RGBP_USB_POWERED() zmk_usb_is_powered()
+#else
+#define RGBP_USB_POWERED() false
 #endif
 
 #if (defined(CONFIG_RGB_PRO_STATUS_OVERLAY) || defined(CONFIG_RGB_PRO_BATTERY_INDICATOR)) && RGB_PRO_IS_CENTRAL
@@ -167,7 +174,7 @@ static void scroll_overlay(void) {}
 #if defined(CONFIG_RGB_PRO_STATUS_OVERLAY) && RGB_PRO_HAS_LAYER_STATE
 struct status_view {
     bool usb;     /* selected output is USB */
-    bool dongle;  /* output is BLE to the receiver dongle */
+    int dongle;   /* RGBP_DONGLE_*: output is the receiver dongle (0 = no) */
     int active;   /* active BLE profile */
     int state;    /* RGB_PRO_BT_* */
 };
@@ -177,9 +184,9 @@ static struct status_view status_now(void) {
     struct status_view v;
     v.usb = zmk_endpoint_get_selected().transport == ZMK_TRANSPORT_USB;
 #if defined(CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE)
-    v.dongle = !v.usb && rgbp_lamp_remote_dongle_active();
+    v.dongle = v.usb ? 0 : rgbp_lamp_remote_dongle_state();
 #else
-    v.dongle = false;
+    v.dongle = 0;
 #endif
     v.active = zmk_ble_active_profile_index();
     v.state = zmk_ble_active_profile_is_connected() ? RGB_PRO_BT_CONNECTED
@@ -189,7 +196,7 @@ static struct status_view status_now(void) {
 #else
     uint8_t s = synced_status;
     return (struct status_view){.usb = RGB_PRO_STATUS_USB(s),
-                                .dongle = false,
+                                .dongle = 0,
                                 .active = RGB_PRO_STATUS_PROFILE(s),
                                 .state = RGB_PRO_STATUS_STATE(s)};
 #endif
@@ -201,8 +208,13 @@ static void status_overlay(void) {
     bool on = blink(CONFIG_RGB_PRO_STATUS_BLINK_MS);
     struct status_view sv = status_now();
 
-    /* Output selector: blue = BLE, red = USB, purple = receiver dongle. */
-    paint_key(CONFIG_RGB_PRO_STATUS_OUT_KEY, sv.usb ? RED : sv.dongle ? PURPLE : BLUE);
+    /* Output selector: blue = BLE, red = USB, purple = receiver dongle
+     * (blinking while the dongle is the chosen output but not connected). */
+    struct led_rgb out = sv.usb ? RED : BLUE;
+    if (sv.dongle) {
+        out = (sv.dongle == 1 || on) ? PURPLE : OFF; /* 1 = RGBP_DONGLE_CONNECTED */
+    }
+    paint_key(CONFIG_RGB_PRO_STATUS_OUT_KEY, out);
 
     /* Profile keys. Only the active profile's real state is queryable
      * through ZMK's public API; the rest are shown dim. */
@@ -217,7 +229,8 @@ static void status_overlay(void) {
         } else if (sv.state == RGB_PRO_BT_OPEN) {
             c = on ? GREEN : OFF;           /* unpaired: blinking green */
         } else {
-            c = on ? BLUE : OFF;            /* paired, not connected: blinking blue */
+            /* paired, not connected: blinking blue (purple for the dongle) */
+            c = on ? (sv.dongle ? PURPLE : BLUE) : OFF;
         }
         paint_key(pos, c);
     }
@@ -247,12 +260,30 @@ static void battery_overlay(void) {
     int filled = (pct * count + 99) / 100;
     if (filled > count) filled = count;
 
+    /* On USB power (charging) the bar breathes between ~30 % and full. */
+    if (RGBP_USB_POWERED()) {
+        uint8_t s = rgbp_sin8((uint8_t)(k_uptime_get() * 256 / 2000)); /* 2 s period */
+        lit = rgbp_scale(lit, 77 + (uint16_t)s * (255 - 77) / 255);
+    }
+
     for (int i = 0; i < count; i++) {
         paint_key(CONFIG_RGB_PRO_BATTERY_KEY_START + i, i < filled ? lit : OFF);
     }
 }
 #else
 static void battery_overlay(void) {}
+#endif
+
+/* ---- Low battery warning: on every layer, over any effect ---- */
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN)
+static void battery_low_overlay(void) {
+    uint8_t pct = zmk_battery_state_of_charge();
+    /* 0 means "no reading yet"; on USB it is charging, nothing to warn. */
+    if (pct == 0 || pct > CONFIG_RGB_PRO_BATTERY_LOW_PCT || RGBP_USB_POWERED()) return;
+    paint_key(CONFIG_RGB_PRO_BATTERY_LOW_KEY, blink(1000) ? RED : OFF);
+}
+#else
+static void battery_low_overlay(void) {}
 #endif
 
 /* ---- Entry point, called once per frame after the effect renders ---- */
@@ -262,4 +293,5 @@ void rgbp_render_overlays(void) {
     scroll_overlay();
     status_overlay();
     battery_overlay();
+    battery_low_overlay();
 }

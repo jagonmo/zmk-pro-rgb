@@ -93,8 +93,10 @@ config RGB_PRO_FAVORITE
     depends on SETTINGS
     help
       Adds RGBP_FSV (save the current effect, colour, brightness, speed
-      and direction as the favourite) and RGBP_FCL (forget it). A saved
-      favourite is restored at boot and on every idle wake, and takes
+      and direction as the favourite of the selected output) and RGBP_FCL
+      (forget it). There is one favourite per Bluetooth profile plus one
+      for USB. The favourite of the selected output is restored at boot,
+      on every idle wake and when switching to that output, and takes
       priority over RGB_PRO_RANDOM_ON_WAKE.
 
 # --- Idle ---
@@ -111,6 +113,16 @@ config RGB_PRO_POSITION_OFFSET
 config RGB_PRO_AUTO_OFF_IDLE
     bool "Turn off LEDs when keyboard is idle"
     default y
+
+config RGB_PRO_IDLE_FADE_MS
+    int "Fade-out time when going idle (ms, 0 = cut off at once)"
+    default 2000
+    range 0 10000
+    depends on RGB_PRO_AUTO_OFF_IDLE
+    help
+      When the keyboard goes idle the lights dim to black over this time
+      instead of switching off at once. A key press during the fade
+      brings them straight back.
 
 config RGB_PRO_DONGLE_PERIPHERAL
     bool "This keyboard is the only part behind a dongle"
@@ -319,6 +331,26 @@ config RGB_PRO_STATUS_BLINK_MS
     default 600
 
 endif # RGB_PRO_STATUS_OVERLAY
+
+config RGB_PRO_BATTERY_LOW_WARN
+    bool "Low battery warning on one key"
+    default n
+    depends on ZMK_BATTERY_REPORTING
+    help
+      Blinks one key red on every layer, over any effect, while the battery
+      is at or below RGB_PRO_BATTERY_LOW_PCT and the keyboard is not on USB
+      power.
+
+config RGB_PRO_BATTERY_LOW_PCT
+    int "Low battery warning threshold (%)"
+    default 15
+    range 1 99
+    depends on RGB_PRO_BATTERY_LOW_WARN
+
+config RGB_PRO_BATTERY_LOW_KEY
+    int "Key position of the low battery warning"
+    default 0
+    depends on RGB_PRO_BATTERY_LOW_WARN
 
 config RGB_PRO_BATTERY_INDICATOR
     bool "Battery level indicator"

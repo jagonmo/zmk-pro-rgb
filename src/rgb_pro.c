@@ -14,11 +14,20 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/random/random.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/sys/atomic.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #include <zmk/event_manager.h>
 #include <zmk/events/position_state_changed.h>
 #include <zmk/events/activity_state_changed.h>
 #include <zmk/keymap.h>
+#if IS_ENABLED(CONFIG_RGB_PRO_FAVORITE) && IS_ENABLED(CONFIG_ZMK_BLE)
+#include <zmk/ble.h>
+#include <zmk/endpoints.h>
+#include <zmk/events/ble_active_profile_changed.h>
+#include <zmk/events/endpoint_changed.h>
+#endif
 
 #if IS_ENABLED(CONFIG_RGB_PRO_CAPS_INDICATOR)
 #endif
@@ -118,12 +127,15 @@ uint8_t rgbp_sin8(uint8_t theta) {
     return sin8_lut[theta];
 }
 
-/* ---- Favourite pattern ----
- * One saved snapshot of the look (effect, colour, brightness, speed,
- * direction) kept in flash through Zephyr settings. When present it is
- * restored at boot and on every idle wake, taking the place of the random
- * pick. Saving or clearing flashes the whole board green or red once so
- * there is visible confirmation. */
+/* ---- Favourite pattern, one per output ----
+ * A snapshot of the look (effect, colour, brightness, speed, direction)
+ * kept in flash through Zephyr settings, one slot per Bluetooth profile plus
+ * one for USB. The slot follows the output you have selected, so each host
+ * (the dongle at work, a phone, a laptop...) can have its own look. A
+ * saved favourite is restored at boot, on every idle wake and whenever you
+ * switch to that output, taking the place of the random pick. Outputs with
+ * no favourite keep whatever is showing. Saving or clearing flashes the
+ * whole board green or red so there is visible confirmation. */
 #if IS_ENABLED(CONFIG_RGB_PRO_FAVORITE)
 #define FAV_VERSION 1
 struct rgb_pro_fav {
@@ -135,17 +147,39 @@ struct rgb_pro_fav {
     uint8_t speed;
     int8_t dir;
 };
-static struct rgb_pro_fav fav;
-static bool fav_valid;
+
+#if IS_ENABLED(CONFIG_ZMK_BLE) && RGB_PRO_IS_CENTRAL
+#define FAV_SLOTS   (ZMK_BLE_PROFILE_COUNT + 1)
+#define FAV_SLOT_USB ZMK_BLE_PROFILE_COUNT
+
+/* Follows the output the user picked (OUT_USB/OUT_BLE + profile), not the
+ * one that happens to be connected right now. */
+static int fav_slot(void) {
+    if (zmk_endpoint_get_preferred_transport() == ZMK_TRANSPORT_USB) {
+        return FAV_SLOT_USB;
+    }
+    int p = zmk_ble_active_profile_index();
+    return (p >= 0 && p < ZMK_BLE_PROFILE_COUNT) ? p : FAV_SLOT_USB;
+}
+#else
+#define FAV_SLOTS 1
+static int fav_slot(void) { return 0; }
+#endif
+BUILD_ASSERT(FAV_SLOTS <= 32, "fav_dirty is a 32-bit mask");
+
+static struct rgb_pro_fav fav[FAV_SLOTS];
+static bool fav_valid[FAV_SLOTS];
 
 static bool fav_apply(void) {
-    if (!fav_valid) return false;
-    state.effect = (enum rgb_pro_effect)fav.effect;
-    state.hue    = fav.hue;
-    state.sat    = fav.sat;
-    state.brt    = fav.brt;
-    state.speed  = fav.speed;
-    state.dir    = fav.dir;
+    int slot = fav_slot();
+    if (!fav_valid[slot]) return false;
+    const struct rgb_pro_fav *f = &fav[slot];
+    state.effect = (enum rgb_pro_effect)f->effect;
+    state.hue    = f->hue;
+    state.sat    = f->sat;
+    state.brt    = f->brt;
+    state.speed  = f->speed;
+    state.dir    = f->dir;
     state.phase  = 0;
     return true;
 }
@@ -156,35 +190,46 @@ static bool fav_check(const struct rgb_pro_fav *f) {
            f->speed >= 1 && f->speed <= 10 && (f->dir == 1 || f->dir == -1);
 }
 
-/* Flash writes can block, so they run from a work item instead of the
- * key event path. */
-static bool fav_pending_delete;
+/* Flash writes can block, so they run from a work item instead of the key
+ * event path. Each changed slot is written (or deleted) once. */
+static atomic_t fav_dirty;
 static void fav_save_work_handler(struct k_work *work) {
     ARG_UNUSED(work);
-    int rc = fav_pending_delete ? settings_delete("rgb_pro/fav")
-                                : settings_save_one("rgb_pro/fav", &fav, sizeof(fav));
-    if (rc) LOG_ERR("favourite %s failed: %d", fav_pending_delete ? "clear" : "save", rc);
+    uint32_t dirty = (uint32_t)atomic_clear(&fav_dirty);
+    for (int i = 0; i < FAV_SLOTS; i++) {
+        if (!(dirty & BIT(i))) continue;
+        char key[20];
+        snprintf(key, sizeof(key), "rgb_pro/fav/%d", i);
+        int rc = fav_valid[i] ? settings_save_one(key, &fav[i], sizeof(fav[i]))
+                              : settings_delete(key);
+        if (rc) LOG_ERR("favourite %d %s failed: %d", i, fav_valid[i] ? "save" : "clear", rc);
+    }
 }
 static K_WORK_DEFINE(fav_save_work, fav_save_work_handler);
 
 static int fav_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg) {
     const char *next;
-    if (settings_name_steq(name, "fav", &next) && !next) {
-        struct rgb_pro_fav f;
-        if (len != sizeof(f)) return -EINVAL;
-        int rc = read_cb(cb_arg, &f, sizeof(f));
-        if (rc < 0) return rc;
-        if (fav_check(&f)) {
-            fav = f;
-            fav_valid = true;
-        }
-        return 0;
+    /* "fav/<slot>". The single "fav" key of the first version is ignored. */
+    if (!settings_name_steq(name, "fav", &next) || !next) return -ENOENT;
+
+    char *end;
+    long slot = strtol(next, &end, 10);
+    if (end == next || *end || slot < 0 || slot >= FAV_SLOTS) return 0;
+
+    struct rgb_pro_fav f;
+    if (len != sizeof(f)) return 0;
+    int rc = read_cb(cb_arg, &f, sizeof(f));
+    if (rc < 0) return rc;
+    if (fav_check(&f)) {
+        fav[slot] = f;
+        fav_valid[slot] = true;
     }
-    return -ENOENT;
+    return 0;
 }
 
 /* Runs at the end of settings_load() in ZMK's main(), after our SYS_INIT
- * has already rolled a random effect, so the favourite wins at boot. */
+ * rolled a random effect and after ZMK restored the active profile, so the
+ * favourite of the current output wins at boot. */
 static int fav_settings_commit(void) {
     fav_apply();
     return 0;
@@ -192,6 +237,17 @@ static int fav_settings_commit(void) {
 
 SETTINGS_STATIC_HANDLER_DEFINE(rgb_pro, "rgb_pro", NULL, fav_settings_set, fav_settings_commit,
                                NULL);
+
+/* Switching output or profile brings that output's favourite. */
+#if IS_ENABLED(CONFIG_ZMK_BLE) && RGB_PRO_IS_CENTRAL
+static int fav_output_listener(const zmk_event_t *eh) {
+    fav_apply();
+    return ZMK_EV_EVENT_BUBBLE;
+}
+ZMK_LISTENER(rgb_pro_fav_output, fav_output_listener);
+ZMK_SUBSCRIPTION(rgb_pro_fav_output, zmk_ble_active_profile_changed);
+ZMK_SUBSCRIPTION(rgb_pro_fav_output, zmk_endpoint_changed);
+#endif
 
 /* Confirmation flash: two short blinks over the whole board. */
 static int64_t fav_flash_start;
@@ -215,7 +271,8 @@ static void fav_render_flash(void) {
 }
 
 static void fav_save(void) {
-    fav = (struct rgb_pro_fav){
+    int slot = fav_slot();
+    fav[slot] = (struct rgb_pro_fav){
         .version = FAV_VERSION,
         .effect  = (uint8_t)state.effect,
         .hue     = state.hue,
@@ -224,15 +281,16 @@ static void fav_save(void) {
         .speed   = state.speed,
         .dir     = state.dir,
     };
-    fav_valid = true;
-    fav_pending_delete = false;
+    fav_valid[slot] = true;
+    atomic_or(&fav_dirty, BIT(slot));
     k_work_submit(&fav_save_work);
     fav_flash(120); /* green */
 }
 
 static void fav_clear(void) {
-    fav_valid = false;
-    fav_pending_delete = true;
+    int slot = fav_slot();
+    fav_valid[slot] = false;
+    atomic_or(&fav_dirty, BIT(slot));
     k_work_submit(&fav_save_work);
     fav_flash(0); /* red */
 }
@@ -261,6 +319,32 @@ static void render_current(void) {
 /* ---- Tick ---- */
 static void rgb_pro_tick(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(rgb_pro_work, rgb_pro_tick);
+static void stop_anim(void);
+
+/* Idle fade: when the keyboard goes idle the lights dim to black over
+ * RGB_PRO_IDLE_FADE_MS instead of cutting off; a key press during the fade
+ * brings them straight back (the activity listener clears fade_start). */
+#if IS_ENABLED(CONFIG_RGB_PRO_AUTO_OFF_IDLE) && CONFIG_RGB_PRO_IDLE_FADE_MS > 0
+static int64_t fade_start;
+
+/* Returns false once the fade has finished and the strip was turned off. */
+static bool apply_idle_fade(void) {
+    if (!fade_start) return true;
+    int64_t t = k_uptime_get() - fade_start;
+    if (t >= CONFIG_RGB_PRO_IDLE_FADE_MS) {
+        fade_start = 0;
+        stop_anim();
+        return false;
+    }
+    uint8_t f = (uint8_t)((CONFIG_RGB_PRO_IDLE_FADE_MS - t) * 255 / CONFIG_RGB_PRO_IDLE_FADE_MS);
+    for (int i = 0; i < NKEYS; i++) pixels[i] = rgbp_scale(pixels[i], f);
+    return true;
+}
+#define RGBP_IDLE_FADE 1
+#else
+static inline bool apply_idle_fade(void) { return true; }
+#define RGBP_IDLE_FADE 0
+#endif
 
 static void rgb_pro_tick(struct k_work *work) {
     if (!state.on) return;
@@ -274,6 +358,7 @@ static void rgb_pro_tick(struct k_work *work) {
 #if IS_ENABLED(CONFIG_RGB_PRO_FAVORITE)
     fav_render_flash();
 #endif
+    if (!apply_idle_fade()) return;
     led_strip_update_rgb(led_strip, pixels, STRIP_NUM);
     state.phase += (int16_t)(state.speed * state.dir);
     k_work_reschedule(&rgb_pro_work, K_MSEC(CONFIG_RGB_PRO_TICK_MS));
@@ -411,7 +496,20 @@ static int rgb_pro_activity_listener(const zmk_event_t *eh) {
     was_active = now_active;
 
 #if IS_ENABLED(CONFIG_RGB_PRO_AUTO_OFF_IDLE)
+#if RGBP_IDLE_FADE
+    if (now_active) {
+        fade_start = 0;
+        if (state.on) start_anim();
+    } else if (ev->state == ZMK_ACTIVITY_IDLE && state.on) {
+        /* Fade out from the tick; it turns the strip off at the end. */
+        if (!fade_start) fade_start = k_uptime_get();
+    } else {
+        fade_start = 0; /* going to sleep: off now */
+        stop_anim();
+    }
+#else
     (now_active && state.on) ? start_anim() : stop_anim();
+#endif
 #else
     if (now_active && state.on) start_anim();
 #endif

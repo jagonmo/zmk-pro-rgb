@@ -226,10 +226,15 @@ effect changes for those.
 
 `RGBP_FSV` saves what is showing right now (effect, colour, saturation,
 brightness, speed and direction) to flash; `RGBP_FCL` forgets it. The board
-blinks green twice on save and red twice on clear. While a favourite is
-saved it comes back at power-on and after every idle wake, in place of the
-random pick from `CONFIG_RGB_PRO_RANDOM_ON_WAKE`. You can still change
-effects freely; the favourite returns at the next wake.
+blinks green twice on save and red twice on clear.
+
+There is one favourite per Bluetooth profile plus one for USB, and both
+commands act on the output you have selected, so every host can have its
+own look. The favourite of the selected output comes back at power-on, after
+every idle wake and when you switch to that output, in place of the random
+pick from `CONFIG_RGB_PRO_RANDOM_ON_WAKE`. Outputs without a favourite keep
+whatever is showing. You can still change effects freely; the favourite
+returns at the next wake or switch.
 
 Tap to save, hold to clear, on one key:
 
@@ -370,9 +375,10 @@ Shown while a chosen layer is held:
 | Output toggle | BLE selected | Solid blue |
 | Output toggle | USB selected | Solid red |
 | Output toggle | Receiver dongle (needs `CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE`) | Solid purple |
+| Output toggle | Receiver dongle chosen but not connected | Blinking purple |
 | Active profile | Connected | Solid blue |
 | Active profile | Connected to the receiver dongle | Solid purple |
-| Active profile | Paired, disconnected | Blinking blue |
+| Active profile | Paired, disconnected | Blinking blue (purple for the dongle) |
 | Active profile | Not paired | Blinking green |
 | Other profiles | — | Dim white |
 
@@ -381,8 +387,16 @@ Shown while a chosen layer is held:
 
 ### Battery
 Shown while a chosen layer is held. Fills a run of keys as a bar and sweeps
-the colour from red (empty) to green (full).
+the colour from red (empty) to green (full). On USB power (charging) the bar
+breathes slowly.
 Needs `CONFIG_ZMK_BATTERY_REPORTING=y` and a `zmk,battery` chosen node.
+
+### Low battery
+With `CONFIG_RGB_PRO_BATTERY_LOW_WARN=y`, one key
+(`CONFIG_RGB_PRO_BATTERY_LOW_KEY`, default 0) blinks red on every layer and
+over any effect while the battery is at or below
+`CONFIG_RGB_PRO_BATTERY_LOW_PCT` (default 15) and the keyboard is not on USB
+power.
 
 ### Required options
 
@@ -486,6 +500,7 @@ The dongle side reuses this module's LampArray descriptor and reports from
 | `CONFIG_RGB_PRO_HEAT_GAIN`      | 4       | Heat Zone heat per press (%)      |
 | `CONFIG_RGB_PRO_START_ON`       | y       | Start with RGB on                 |
 | `CONFIG_RGB_PRO_AUTO_OFF_IDLE`  | y       | Turn off when idle                |
+| `CONFIG_RGB_PRO_IDLE_FADE_MS`   | 2000    | Fade-out before idle off (0 = cut) |
 | `CONFIG_RGB_PRO_RANDOM_ON_WAKE` | n       | Random effect after each idle wake |
 | `CONFIG_RGB_PRO_FORWARD_ONLY`   | n       | Dongle: forward `&rgb_pro` to the keyboard, no LEDs |
 | `CONFIG_RGB_PRO_DONGLE_PERIPHERAL` | n     | Keyboard is the only peripheral of a dongle |
