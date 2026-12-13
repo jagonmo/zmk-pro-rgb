@@ -114,6 +114,15 @@ config RGB_PRO_AUTO_OFF_IDLE
     bool "Turn off LEDs when keyboard is idle"
     default y
 
+config RGB_PRO_WAKE_RIPPLE_MS
+    int "Wake ripple duration (ms, 0 = lights come back at once)"
+    default 500
+    range 0 3000
+    help
+      When the lights come back after the idle auto-off (or after the PC
+      behind the receiver dongle wakes), they open as a growing circle from
+      the key that woke the keyboard, or from the centre.
+
 config RGB_PRO_IDLE_FADE_MS
     int "Fade-out time when going idle (ms, 0 = cut off at once)"
     default 2000
@@ -359,34 +368,13 @@ config RGB_PRO_BATTERY_CHARGE_INDICATOR
     help
       While the keyboard is on USB power, one key breathes slowly in the
       battery colour (red to green by level), on every layer and over any
-      effect. Pairs with RGB_PRO_BATTERY_LOW_WARN on the same key: that
+      effect, and turns solid green once the level reaches 100 %. Pairs with RGB_PRO_BATTERY_LOW_WARN on the same key: that
       one blinks red off USB, this one breathes on USB.
 
 config RGB_PRO_BATTERY_CHARGE_KEY
     int "Key position of the charging indicator"
     default 0
     depends on RGB_PRO_BATTERY_CHARGE_INDICATOR
-
-config RGB_PRO_BATTERY_CAPACITY_MAH
-    int "Installed battery capacity (mAh)"
-    default 500
-    range 50 20000
-    depends on ZMK_BATTERY_REPORTING
-    help
-      Used with RGB_PRO_BATTERY_CHARGE_RPROG_OHM to estimate the level
-      while charging. The cell voltage reads high while the charger is
-      pushing current, so on USB power the overlays show the last level
-      before plugging in, rising at the charger's rate, capped by the
-      voltage reading. The level reported to the host is ZMK's own.
-
-config RGB_PRO_BATTERY_CHARGE_RPROG_OHM
-    int "TP4056 charge-current resistor RPROG (ohm)"
-    default 1200
-    range 1000 100000
-    depends on ZMK_BATTERY_REPORTING
-    help
-      Sets the charge current: I = 1200 V / RPROG (1.2 kOhm = 1000 mA,
-      2 kOhm = 580 mA, 10 kOhm = 130 mA).
 
 config RGB_PRO_BATTERY_INDICATOR
     bool "Battery level indicator"
@@ -487,6 +475,15 @@ config RGB_PRO_LAMP_ARRAY_PITCH_UM
 endif # RGB_PRO_LAMP_ARRAY
 
 if RGB_PRO_LAMP_RENDER
+
+config RGB_PRO_HOST_SLEEP_OFF
+    bool "Lights off while the PC behind the dongle sleeps"
+    default y
+    depends on RGB_PRO_LAMP_ARRAY_REMOTE
+    help
+      The receiver dongle tells the keyboard when the PC suspends its USB
+      port. While that dongle's profile is the selected output, the lights
+      stay off until the PC wakes (a key press through the dongle wakes it).
 
 config RGB_PRO_LAMP_ARRAY_APPLY_BRT
     bool "Scale Windows colours by the keyboard brightness"

@@ -346,8 +346,103 @@ static inline bool apply_idle_fade(void) { return true; }
 #define RGBP_IDLE_FADE 0
 #endif
 
+/* Wake ripple: coming back from idle (or the PC behind the dongle waking),
+ * the lights open as a circle from the key that was pressed, or from the
+ * centre if no key started it, instead of appearing all at once. */
+#if CONFIG_RGB_PRO_WAKE_RIPPLE_MS > 0
+#define RIPPLE_FP   16                 /* distances in 1/16 key */
+#define RIPPLE_EDGE (2 * RIPPLE_FP)    /* soft edge, 2 keys wide */
+static int64_t ripple_start;
+static int ripple_led = -1;            /* -1 = centre */
+static int last_press_led = -1;
+static int64_t last_press_ms;
+
+static uint32_t isqrt32(uint32_t v) {
+    uint32_t r = 0, bit = 1u << 30;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= r + bit) { v -= r + bit; r = (r >> 1) + bit; } else { r >>= 1; }
+        bit >>= 2;
+    }
+    return r;
+}
+
+static void ripple_begin(void) {
+    int64_t now = k_uptime_get();
+    ripple_start = now;
+    /* The key that woke the board, if its event got here first. */
+    ripple_led = (last_press_led >= 0 && now - last_press_ms < 300) ? last_press_led : -1;
+}
+
+/* Called for every press: the activity event can arrive before the key. */
+static void ripple_note_press(uint8_t led) {
+    int64_t now = k_uptime_get();
+    last_press_led = led;
+    last_press_ms = now;
+    if (ripple_start && ripple_led < 0 && now - ripple_start < 100) ripple_led = led;
+}
+
+static void apply_wake_ripple(void) {
+    if (!ripple_start) return;
+    int64_t t = k_uptime_get() - ripple_start;
+    /* Radius grows from 0 to the far corner plus the soft edge. */
+    const int32_t span = (int32_t)isqrt32((uint32_t)(RGB_PRO_COLS * RGB_PRO_COLS +
+                                                     RGB_PRO_ROWS * RGB_PRO_ROWS)) * RIPPLE_FP +
+                         RIPPLE_EDGE;
+    if (t >= CONFIG_RGB_PRO_WAKE_RIPPLE_MS) { ripple_start = 0; return; }
+    int32_t r = (int32_t)(t * span / CONFIG_RGB_PRO_WAKE_RIPPLE_MS);
+
+    int32_t sc = ripple_led >= 0 ? led_col[ripple_led] * RIPPLE_FP : (RGB_PRO_COLS - 1) * RIPPLE_FP / 2;
+    int32_t sr = ripple_led >= 0 ? led_row[ripple_led] * RIPPLE_FP : (RGB_PRO_ROWS - 1) * RIPPLE_FP / 2;
+    for (int i = 0; i < NKEYS; i++) {
+        int32_t dc = led_col[i] * RIPPLE_FP - sc;
+        int32_t dr = led_row[i] * RIPPLE_FP - sr;
+        int32_t d = (int32_t)isqrt32((uint32_t)(dc * dc + dr * dr));
+        int32_t in = r - d; /* how far inside the front */
+        if (in <= 0) {
+            pixels[i] = (struct led_rgb){0, 0, 0};
+        } else if (in < RIPPLE_EDGE) {
+            pixels[i] = rgbp_scale(pixels[i], (uint8_t)(in * 255 / RIPPLE_EDGE));
+        }
+    }
+}
+#else
+static inline void ripple_begin(void) {}
+static inline void ripple_note_press(uint8_t led) { ARG_UNUSED(led); }
+static inline void apply_wake_ripple(void) {}
+#endif
+
+/* PC behind the dongle asleep: lights off until it wakes. */
+#if defined(CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE) && IS_ENABLED(CONFIG_RGB_PRO_HOST_SLEEP_OFF)
+/* Returns true while the lights must stay off (strip already cleared). */
+static bool host_sleep_off(void) {
+    static bool was_asleep;
+    bool asleep = rgbp_lamp_remote_host_asleep();
+    if (asleep) {
+        if (!was_asleep) {
+            memset(pixels, 0, sizeof(pixels));
+            led_strip_update_rgb(led_strip, pixels, STRIP_NUM);
+        }
+        was_asleep = true;
+        return true;
+    }
+    if (was_asleep) {
+        was_asleep = false;
+        ripple_begin();
+    }
+    return false;
+}
+#else
+static inline bool host_sleep_off(void) { return false; }
+#endif
+
 static void rgb_pro_tick(struct k_work *work) {
     if (!state.on) return;
+    if (host_sleep_off()) {
+        /* Check a few times a second; nothing to draw meanwhile. */
+        k_work_reschedule(&rgb_pro_work, K_MSEC(250));
+        return;
+    }
 #if defined(CONFIG_RGB_PRO_LAMP_RENDER)
     /* Windows Dynamic Lighting owns the lamps while it is in host mode. */
     if (!rgbp_lamp_array_render())
@@ -358,6 +453,7 @@ static void rgb_pro_tick(struct k_work *work) {
 #if IS_ENABLED(CONFIG_RGB_PRO_FAVORITE)
     fav_render_flash();
 #endif
+    apply_wake_ripple();
     if (!apply_idle_fade()) return;
     led_strip_update_rgb(led_strip, pixels, STRIP_NUM);
     state.phase += (int16_t)(state.speed * state.dir);
@@ -380,8 +476,9 @@ static void ext_power_set(bool on) {
 static void ext_power_set(bool on) { ARG_UNUSED(on); }
 #endif
 
-static void start_anim(void) { ext_power_set(true); k_work_reschedule(&rgb_pro_work, K_NO_WAIT); }
-static void stop_anim(void) { k_work_cancel_delayable(&rgb_pro_work); clear_strip(); ext_power_set(false); }
+static bool anim_running;
+static void start_anim(void) { anim_running = true; ext_power_set(true); k_work_reschedule(&rgb_pro_work, K_NO_WAIT); }
+static void stop_anim(void) { anim_running = false; k_work_cancel_delayable(&rgb_pro_work); clear_strip(); ext_power_set(false); }
 
 /* ---- Behavior command ---- */
 /* Defined further down, next to the wake handling. */
@@ -430,7 +527,11 @@ static int rgb_pro_key_listener(const zmk_event_t *eh) {
     if (pos < 0 || pos >= NKEYS) return ZMK_EV_EVENT_BUBBLE;
 
     uint8_t led = key_to_led[pos];
-    if (led < NKEYS) { reactive[led] = 255; rgbp_reactive_note_press(led); }
+    if (led < NKEYS) {
+        reactive[led] = 255;
+        rgbp_reactive_note_press(led);
+        ripple_note_press(led);
+    }
     return ZMK_EV_EVENT_BUBBLE;
 }
 ZMK_LISTENER(rgb_pro_keys, rgb_pro_key_listener);
@@ -486,6 +587,8 @@ static int rgb_pro_activity_listener(const zmk_event_t *eh) {
     bool now_active = (ev->state == ZMK_ACTIVITY_ACTIVE);
 
     if (now_active && !was_active) {
+        /* Only when the lights were actually off (not mid-fade). */
+        if (!anim_running && state.on) ripple_begin();
         /* A saved favourite takes the place of the random pick. */
         if (!fav_apply()) {
 #if IS_ENABLED(CONFIG_RGB_PRO_RANDOM_ON_WAKE)

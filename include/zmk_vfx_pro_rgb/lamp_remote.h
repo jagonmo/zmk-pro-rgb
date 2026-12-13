@@ -11,7 +11,10 @@
  *           the chain. With RGBP_LR_FLAG_COMPLETE the keyboard shows the frame
  *           it has assembled so far, so a frame is never shown half-updated.
  *   CONTROL write / write without response, encrypted link required
- *           u8 autonomous (1 = keyboard effects, 0 = colours from the host)
+ *           u8 bits: RGBP_LR_CTRL_AUTONOMOUS (1 = keyboard effects, 0 = colours
+ *           from the host), RGBP_LR_CTRL_HOST_ASLEEP (the PC suspended the
+ *           dongle's USB port). Unknown bits are ignored, so older keyboards
+ *           keep working with newer dongles.
  *
  * Only <stdint.h>/<string.h>: everything here is unit-tested on the host.
  */
@@ -34,6 +37,9 @@
 #define RGBP_LR_UUID_CONTROL RGBP_LR_UUID_BYTES(0x12)
 
 #define RGBP_LR_FLAG_COMPLETE 0x01
+
+#define RGBP_LR_CTRL_AUTONOMOUS  0x01
+#define RGBP_LR_CTRL_HOST_ASLEEP 0x02
 #define RGBP_LR_HDR           3
 #define RGBP_LR_MAX_LAMPS     255 /* start and count are one byte */
 

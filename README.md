@@ -23,7 +23,8 @@ itself is hardware-agnostic.
 - **Random on wake** — a fresh effect and colour every time you come back
 - **Favourites** — save the current look per Bluetooth profile (and USB); it
   comes back when you switch to that output, at boot and on wake
-- **Idle fade** — the lights dim out before the idle auto-off
+- **Idle fade and wake ripple** — the lights dim out before the idle auto-off
+  and come back as a ripple from the key you press
 - **Split support** — both halves stay in sync through ZMK's global behaviour locality
 - **Fully configurable** via Kconfig (no code changes needed)
 
@@ -270,6 +271,10 @@ With `CONFIG_RGB_PRO_AUTO_OFF_IDLE=y`, the lights dim to black over
 idle, then switch off. A key press during the fade brings them straight back.
 Set it to 0 to switch off at once.
 
+When the lights come back after the auto-off they open as a circle from the
+key that woke the keyboard (or from the centre), over
+`CONFIG_RGB_PRO_WAKE_RIPPLE_MS` (default 500 ms, 0 = at once).
+
 ## Split keyboards
 
 Both halves run their own copy of the module and drive their own strip. The
@@ -422,16 +427,13 @@ colour (red to green by level) on every layer while the keyboard is on USB
 power. Put it on the same key as the low battery warning to have one battery
 key: blinking red off USB, breathing on USB.
 
-While charging, the cell voltage reads high (close to full) whatever the real
-charge, and boards without the charger's status pins wired to the MCU cannot
-tell more. On USB power the overlays (bar, charging key) therefore show an
-estimate: the last level read before plugging in, rising at the rate the
-charger sets, never above the voltage reading. Set the battery
-(`CONFIG_RGB_PRO_BATTERY_CAPACITY_MAH`) and the TP4056 RPROG resistor
-(`CONFIG_RGB_PRO_BATTERY_CHARGE_RPROG_OHM`, I = 1200 V / RPROG, so 1.2 kΩ is
-1000 mA). The model charges at ~90 % of that current up to 80 %, and at half
-the rate after that (constant-voltage taper). The level
-reported to the host over Bluetooth is still ZMK's own.
+Once the level reaches 100 % on USB it stops breathing and stays solid green.
+
+While charging, a voltage-based level reads close to full whatever the real
+charge. On boards where the charger's status pins are not wired to the MCU,
+point the `zmk,battery` chosen node at a charge-estimate sensor (the FlatCat
+config has one, `zmk,battery-charge-estimate`) so these overlays and the
+Bluetooth battery level show a realistic value while charging.
 
 ### Required options
 
@@ -521,6 +523,12 @@ so the HID attribute handles that hosts have cached do not move.
 The dongle side reuses this module's LampArray descriptor and reports from
 `include/zmk_vfx_pro_rgb/lamp_array_hid.h`.
 
+
+The dongle also tells the keyboard when the PC suspends its USB port. With
+`CONFIG_RGB_PRO_HOST_SLEEP_OFF=y` (default) and the dongle's profile selected,
+the keyboard's lights stay off while the PC sleeps and come back (with the
+wake ripple) when it wakes.
+
 ## Kconfig Reference
 
 | Option                          | Default | Description                       |
@@ -539,6 +547,7 @@ The dongle side reuses this module's LampArray descriptor and reports from
 | `CONFIG_RGB_PRO_START_ON`       | y       | Start with RGB on                 |
 | `CONFIG_RGB_PRO_AUTO_OFF_IDLE`  | y       | Turn off when idle                |
 | `CONFIG_RGB_PRO_IDLE_FADE_MS`   | 2000    | Fade-out before idle off (0 = cut) |
+| `CONFIG_RGB_PRO_WAKE_RIPPLE_MS` | 500     | Wake ripple duration (0 = off)    |
 | `CONFIG_RGB_PRO_RANDOM_ON_WAKE` | n       | Random effect after each idle wake |
 | `CONFIG_RGB_PRO_FORWARD_ONLY`   | n       | Dongle: forward `&rgb_pro` to the keyboard, no LEDs |
 | `CONFIG_RGB_PRO_DONGLE_PERIPHERAL` | n     | Keyboard is the only peripheral of a dongle |
@@ -573,12 +582,11 @@ The dongle side reuses this module's LampArray descriptor and reports from
 | `CONFIG_RGB_PRO_BATTERY_LOW_KEY` | 0      | Key position of the warning       |
 | `CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR` | n | On USB power one key breathes, every layer |
 | `CONFIG_RGB_PRO_BATTERY_CHARGE_KEY` | 0   | Key position of the charging indicator |
-| `CONFIG_RGB_PRO_BATTERY_CAPACITY_MAH` | 500 | Battery capacity, for the on-USB estimate |
-| `CONFIG_RGB_PRO_BATTERY_CHARGE_RPROG_OHM` | 1200 | TP4056 RPROG (charge current = 1200 V / R) |
 | `CONFIG_RGB_PRO_LAMP_ARRAY`     | n       | Windows Dynamic Lighting over USB |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_PITCH_UM` | 19050 | Key pitch reported to Windows (µm) |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE` | n | Dynamic Lighting through a receiver dongle (Bluetooth) |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_APPLY_BRT` | y | Cap Windows colours with the keyboard brightness |
+| `CONFIG_RGB_PRO_HOST_SLEEP_OFF` | y | Lights off while the PC behind the dongle sleeps |
 
 ## License
 

@@ -41,6 +41,7 @@ static struct k_spinlock lr_lock;
 static struct rgbp_lr_rgb staging[LAMP_COUNT]; /* being assembled from writes */
 static struct rgbp_lr_rgb active[LAMP_COUNT];  /* last completed frame        */
 static bool autonomous = true;
+static bool host_asleep; /* the PC suspended the dongle's USB port */
 static bool host_known;
 static bt_addr_le_t host_addr; /* the dongle that is writing */
 
@@ -127,16 +128,23 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
         return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
     }
 
-    bool now_autonomous = ((const uint8_t *)buf)[0] & 1;
+    uint8_t v = ((const uint8_t *)buf)[0];
+    bool now_autonomous = v & RGBP_LR_CTRL_AUTONOMOUS;
+    bool now_asleep = v & RGBP_LR_CTRL_HOST_ASLEEP;
 
     k_spinlock_key_t key = k_spin_lock(&lr_lock);
     bool changed = (autonomous != now_autonomous);
+    bool sleep_changed = (host_asleep != now_asleep);
     autonomous = now_autonomous;
+    host_asleep = now_asleep;
     note_writer(conn);
     k_spin_unlock(&lr_lock, key);
 
     if (changed) {
         LOG_INF("LampArray (dongle): %s mode", now_autonomous ? "autonomous" : "host");
+    }
+    if (sleep_changed) {
+        LOG_INF("PC behind the dongle %s", now_asleep ? "asleep" : "awake");
     }
     return len;
 }
@@ -158,6 +166,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason) {
     k_spinlock_key_t key = k_spin_lock(&lr_lock);
     if (host_known && bt_addr_le_cmp(bt_conn_get_dst(conn), &host_addr) == 0) {
         autonomous = true;
+        host_asleep = false;
         host_known = false;
         memset(staging, 0, sizeof(staging));
         memset(active, 0, sizeof(active));
@@ -168,6 +177,20 @@ static void disconnected(struct bt_conn *conn, uint8_t reason) {
 BT_CONN_CB_DEFINE(rgbp_lamp_conn_cb) = {
     .disconnected = disconnected,
 };
+
+/* ---- PC behind the dongle asleep, and the dongle is where keys go ---- */
+bool rgbp_lamp_remote_host_asleep(void) {
+    if (zmk_endpoint_get_preferred_transport() != ZMK_TRANSPORT_BLE) {
+        return false;
+    }
+    const bt_addr_le_t *active_profile = zmk_ble_active_profile_addr();
+
+    k_spinlock_key_t key = k_spin_lock(&lr_lock);
+    bool asleep = host_asleep && host_known && active_profile &&
+                  bt_addr_le_cmp(active_profile, &host_addr) == 0;
+    k_spin_unlock(&lr_lock, key);
+    return asleep;
+}
 
 /* ---- Is the dongle the chosen output? (status overlay) ---- */
 int rgbp_lamp_remote_dongle_state(void) {

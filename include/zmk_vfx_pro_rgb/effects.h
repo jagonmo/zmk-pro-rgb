@@ -170,6 +170,10 @@ bool rgbp_lamp_array_render(void);
  * lamp-service write and kept in flash). Used by the status overlay. */
 enum { RGBP_DONGLE_NO, RGBP_DONGLE_CONNECTED, RGBP_DONGLE_DISCONNECTED };
 int rgbp_lamp_remote_dongle_state(void);
+
+/* True while the PC behind the dongle is asleep (USB suspended) and the
+ * dongle's profile is the chosen output: the lights go off. */
+bool rgbp_lamp_remote_host_asleep(void);
 #endif
 
 /* Record a key press for spatial reactive effects. */
