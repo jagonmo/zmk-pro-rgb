@@ -555,6 +555,7 @@ The dongle side reuses this module's LampArray descriptor and reports from
 | `CONFIG_RGB_PRO_BATTERY_LAYER`  | 1       | Layer that shows the battery bar  |
 | `CONFIG_RGB_PRO_BATTERY_KEY_START` | 0    | First key of the bar              |
 | `CONFIG_RGB_PRO_BATTERY_KEY_COUNT` | 4    | Number of keys in the bar         |
+| `CONFIG_RGB_PRO_BATTERY_KEY_LIST` | ""   | Bar keys as a list, e.g. `"0,1,2,13,27"` (overrides START/COUNT) |
 | `CONFIG_RGB_PRO_BATTERY_RED_BELOW` | 15   | Level that shows pure red (%)     |
 | `CONFIG_RGB_PRO_BATTERY_LOW_WARN` | n     | Low battery: one key blinks red, every layer |
 | `CONFIG_RGB_PRO_BATTERY_LOW_PCT` | 15     | Low battery threshold (%)         |

@@ -10,6 +10,8 @@
  * raw LED indices — the module converts them through key_to_led[].
  */
 
+#include <stdlib.h>
+
 #include <zmk_vfx_pro_rgb/effects.h>
 #include <zmk_vfx_pro_rgb/commands.h>
 
@@ -267,11 +269,36 @@ static struct led_rgb breathe(struct led_rgb c) {
 
 /* ---- Battery level (each half shows its own pack) ---- */
 #if defined(CONFIG_RGB_PRO_BATTERY_INDICATOR) && RGB_PRO_HAS_LAYER_STATE
+/* Bar keys: RGB_PRO_BATTERY_KEY_LIST ("0,1,2,...,13,27") when set, so the
+ * bar can follow the physical row even where keymap order jumps; otherwise
+ * KEY_COUNT keys from KEY_START. Parsed once. */
+#define BATT_MAX_KEYS 32
+static uint8_t batt_keys[BATT_MAX_KEYS];
+static int batt_count = -1;
+
+static void battery_keys_init(void) {
+    const char *p = CONFIG_RGB_PRO_BATTERY_KEY_LIST;
+    batt_count = 0;
+    while (*p && batt_count < BATT_MAX_KEYS) {
+        char *end;
+        long v = strtol(p, &end, 10);
+        if (end == p) { p++; continue; } /* skip commas/spaces */
+        if (v >= 0 && v < NKEYS) batt_keys[batt_count++] = (uint8_t)v;
+        p = end;
+    }
+    if (batt_count == 0) {
+        for (int i = 0; i < CONFIG_RGB_PRO_BATTERY_KEY_COUNT && i < BATT_MAX_KEYS; i++) {
+            batt_keys[batt_count++] = (uint8_t)(CONFIG_RGB_PRO_BATTERY_KEY_START + i);
+        }
+    }
+}
+
 static void battery_overlay(void) {
     if (overlay_layer() != CONFIG_RGB_PRO_BATTERY_LAYER) return;
+    if (batt_count < 0) battery_keys_init();
 
     uint8_t pct = zmk_battery_state_of_charge();
-    const int count = CONFIG_RGB_PRO_BATTERY_KEY_COUNT;
+    const int count = batt_count;
 
     struct led_rgb lit = battery_colour(pct);
 
@@ -285,7 +312,7 @@ static void battery_overlay(void) {
     }
 
     for (int i = 0; i < count; i++) {
-        paint_key(CONFIG_RGB_PRO_BATTERY_KEY_START + i, i < filled ? lit : OFF);
+        paint_key(batt_keys[i], i < filled ? lit : OFF);
     }
 }
 #else

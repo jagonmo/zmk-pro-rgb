@@ -392,6 +392,14 @@ config RGB_PRO_BATTERY_KEY_COUNT
     int "Number of keys in the battery bar"
     default 4
 
+config RGB_PRO_BATTERY_KEY_LIST
+    string "Battery bar key positions, in order (overrides START/COUNT)"
+    default ""
+    help
+      Comma-separated key positions for the bar segments, empty to use
+      KEY_START/KEY_COUNT. Useful when the physical row does not follow
+      keymap order, e.g. "0,1,2,3,4,5,6,7,8,9,10,11,12,13,27". Up to 32.
+
 config RGB_PRO_BATTERY_RED_BELOW
     int "Battery level that shows pure red (%)"
     default 15
