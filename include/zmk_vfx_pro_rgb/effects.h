@@ -16,6 +16,27 @@
 #define RGB_PRO_IS_CENTRAL 0
 #endif
 
+/* Host indicators (caps lock...) are available directly on the central, and on
+ * a peripheral when the dongle forwards them (SPLIT_PERIPHERAL_HID_INDICATORS
+ * on both sides). */
+#if RGB_PRO_IS_CENTRAL || defined(CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS)
+#define RGB_PRO_HAS_HOST_INDICATORS 1
+#else
+#define RGB_PRO_HAS_HOST_INDICATORS 0
+#endif
+
+/* Active layer and BLE/output state, for the status and battery overlays. Read
+ * directly on the central; on a peripheral behind a dongle they are received
+ * from the dongle (RGB_PRO_CMD_SYNC_*). */
+#if RGB_PRO_IS_CENTRAL || defined(CONFIG_RGB_PRO_DONGLE_PERIPHERAL)
+#define RGB_PRO_HAS_LAYER_STATE 1
+#else
+#define RGB_PRO_HAS_LAYER_STATE 0
+#endif
+
+void rgbp_sync_layer(uint8_t layer);
+void rgbp_sync_status(uint8_t packed);
+
 /* Matrix geometry from Kconfig (set by the user's .conf). */
 #define RGB_PRO_COLS CONFIG_RGB_PRO_MATRIX_COLS
 #define RGB_PRO_ROWS CONFIG_RGB_PRO_MATRIX_ROWS
@@ -135,12 +156,20 @@ void rgbp_render_extra(enum rgb_pro_effect eff);
 /* Draw status overlays on top of the current effect (overlays.c). */
 void rgbp_render_overlays(void);
 
-#if defined(CONFIG_RGB_PRO_LAMP_ARRAY)
-/* Windows Dynamic Lighting (lamp_array.c). Returns true and fills pixels[]
+#if defined(CONFIG_RGB_PRO_LAMP_RENDER)
+/* Windows Dynamic Lighting (lamp_array.c over USB, or lamp_remote.c via a dongle). Returns true and fills pixels[]
  * with the last frame Windows sent when it has taken control of the lamps;
  * returns false in autonomous mode, in which case the caller renders the
  * normal effect. */
 bool rgbp_lamp_array_render(void);
+#endif
+
+#if defined(CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE)
+/* Whether the chosen output is the receiver dongle: Bluetooth selected and
+ * the active profile is the dongle's address (learned from its first
+ * lamp-service write and kept in flash). Used by the status overlay. */
+enum { RGBP_DONGLE_NO, RGBP_DONGLE_CONNECTED, RGBP_DONGLE_DISCONNECTED };
+int rgbp_lamp_remote_dongle_state(void);
 #endif
 
 /* Record a key press for spatial reactive effects. */

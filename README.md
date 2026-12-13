@@ -226,10 +226,15 @@ effect changes for those.
 
 `RGBP_FSV` saves what is showing right now (effect, colour, saturation,
 brightness, speed and direction) to flash; `RGBP_FCL` forgets it. The board
-blinks green twice on save and red twice on clear. While a favourite is
-saved it comes back at power-on and after every idle wake, in place of the
-random pick from `CONFIG_RGB_PRO_RANDOM_ON_WAKE`. You can still change
-effects freely; the favourite returns at the next wake.
+blinks green twice on save and red twice on clear.
+
+There is one favourite per Bluetooth profile plus one for USB, and both
+commands act on the output you have selected, so every host can have its
+own look. The favourite of the selected output comes back at power-on, after
+every idle wake and when you switch to that output, in place of the random
+pick from `CONFIG_RGB_PRO_RANDOM_ON_WAKE`. Outputs without a favourite keep
+whatever is showing. You can still change effects freely; the favourite
+returns at the next wake or switch.
 
 Tap to save, hold to clear, on one key:
 
@@ -299,11 +304,11 @@ the same on both sides.
 | Effects and animation | ✅ | ✅ |
 | Commands (toggle, effect, hue, brightness, speed) | ✅ | ✅ synced |
 | Reactive effects | own keys | own keys |
-| Caps lock overlay | ✅ | — |
-| BLE/USB status overlay | ✅ | — |
-| Battery overlay | ✅ | — |
+| Caps lock overlay | ✅ | ✅ behind a dongle only (see below) |
+| BLE/USB status overlay | ✅ | ✅ behind a dongle only (see below) |
+| Battery overlay | ✅ | ✅ behind a dongle only (own battery) |
 | Layer Color effect | ✅ | base hue only |
-| Random on wake | unibody only | unibody only |
+| Random on wake | unibody only | single peripheral behind a dongle only |
 
 ### Known limitations
 
@@ -313,7 +318,40 @@ the same on both sides.
   travelling effects can slowly fall out of step. Toggling the effect
   re-aligns them.
 - **Host state is central-only.** Peripherals have no host link, so caps
-  lock, BLE profile and layer state are unavailable there.
+  lock, BLE profile and layer state are unavailable there. The exception is a
+  keyboard behind a dongle (below), which receives them from the dongle.
+
+### Behind a dongle
+
+A unibody keyboard can run as the only peripheral of a dongle (a central with
+no keys and no LEDs). ZMK's split link carries only key events, behavior
+invocations and HID indicators, so:
+
+- **Lighting commands.** On the dongle set `CONFIG_RGB_PRO_FORWARD_ONLY=y`.
+  It builds only the `&rgb_pro` behavior, which ZMK forwards to the keyboard
+  by device name, so the dongle needs the same `rgb_pro: rgbpro` node as the
+  keyboard. On the dongle the command itself does nothing.
+- **Keyboard.** Set `CONFIG_RGB_PRO_DONGLE_PERIPHERAL=y`. There is no sibling
+  half, so `CONFIG_RGB_PRO_RANDOM_ON_WAKE` is allowed again.
+- **Caps lock.** Set `CONFIG_ZMK_HID_INDICATORS=y` and
+  `CONFIG_ZMK_SPLIT_PERIPHERAL_HID_INDICATORS=y` on **both** the dongle and
+  the keyboard. The dongle sends the state when it changes, not when the
+  keyboard reconnects, so after a reboot the overlay catches up at the next
+  caps toggle.
+- **Status and battery overlays.** Both are shown on a layer, and the status
+  overlay shows the dongle's host link, neither of which the keyboard can see.
+  With `CONFIG_RGB_PRO_FORWARD_SYNC=y` (default with `FORWARD_ONLY`) the dongle
+  sends the active layer and its BLE/output state to the keyboard, and the
+  keyboard draws the overlays. The battery bar shows the keyboard's own
+  battery. The state is sent when it changes and repeated every
+  `CONFIG_RGB_PRO_SYNC_PERIOD_MS` (default 2000), which is what brings a
+  keyboard that just woke up or reconnected up to date: the dongle has no
+  "peripheral connected" event and ZMK drops commands for a peripheral that
+  is not ready. Set the same `CONFIG_RGB_PRO_STATUS_*` and
+  `CONFIG_RGB_PRO_BATTERY_*` options on the keyboard as you would on a
+  unibody board.
+- **Not available behind a dongle:** HID LampArray (it needs USB on the
+  keyboard itself).
 
 ## Overlays
 
@@ -336,8 +374,11 @@ Shown while a chosen layer is held:
 |-----|-------|--------|
 | Output toggle | BLE selected | Solid blue |
 | Output toggle | USB selected | Solid red |
+| Output toggle | Receiver dongle (needs `CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE`) | Solid purple |
+| Output toggle | Receiver dongle chosen but not connected | Blinking purple |
 | Active profile | Connected | Solid blue |
-| Active profile | Paired, disconnected | Blinking blue |
+| Active profile | Connected to the receiver dongle | Solid purple |
+| Active profile | Paired, disconnected | Blinking blue (purple for the dongle) |
 | Active profile | Not paired | Blinking green |
 | Other profiles | — | Dim white |
 
@@ -346,8 +387,23 @@ Shown while a chosen layer is held:
 
 ### Battery
 Shown while a chosen layer is held. Fills a run of keys as a bar and sweeps
-the colour from red (empty) to green (full).
+the colour from red (empty) to green (full). On USB power (charging) the bar
+breathes slowly.
 Needs `CONFIG_ZMK_BATTERY_REPORTING=y` and a `zmk,battery` chosen node.
+
+### Low battery
+With `CONFIG_RGB_PRO_BATTERY_LOW_WARN=y`, one key
+(`CONFIG_RGB_PRO_BATTERY_LOW_KEY`, default 0) blinks red on every layer and
+over any effect while the battery is at or below
+`CONFIG_RGB_PRO_BATTERY_LOW_PCT` (default 15) and the keyboard is not on USB
+power.
+
+### Charging
+With `CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR=y`, one key
+(`CONFIG_RGB_PRO_BATTERY_CHARGE_KEY`, default 0) breathes slowly in the battery
+colour (red to green by level) on every layer while the keyboard is on USB
+power. Put it on the same key as the low battery warning to have one battery
+key: blinking red off USB, breathing on USB.
 
 ### Required options
 
@@ -389,7 +445,8 @@ How it behaves:
 
 Limits:
 
-- **USB only.** Over Bluetooth the keyboard keeps running its own effects.
+- **USB only.** Over Bluetooth the keyboard keeps running its own effects,
+  unless it is used through a receiver dongle (next section).
 - On a split keyboard only the central half's LEDs follow Windows.
 - Only a real disconnect (VBUS lost) hands the lamps back to the keyboard. If
   the PC restarts while the cable stays powered, the keyboard keeps showing
@@ -408,6 +465,31 @@ The report descriptor and report layouts are Microsoft's, from
 [RP2040MacropadHidSample](https://github.com/microsoft/RP2040MacropadHidSample)
 (MIT licence).
 
+### Through a receiver dongle (Bluetooth)
+
+A Bluetooth-to-USB receiver dongle can expose LampArray to Windows on its own
+USB port and forward the colours to the keyboard over Bluetooth. On the
+keyboard, instead of the two USB lines above:
+
+```
+CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE=y
+```
+
+This adds a small GATT service to the keyboard (wire format in
+`include/zmk_vfx_pro_rgb/lamp_remote.h`). It is linked after the HID service,
+so the HID attribute handles that hosts have cached do not move.
+
+- Windows' colours show only while the dongle's Bluetooth profile is the
+  active output. Any other profile brings the keyboard's own effects back;
+  switching back shows Windows' last frame again.
+- When the dongle disconnects the keyboard returns to its own effects.
+- Overlays, `&rgb_pro` on/off and `CONFIG_RGB_PRO_LAMP_ARRAY_APPLY_BRT` behave
+  as with USB.
+- Cannot be combined with the USB version (`CONFIG_RGB_PRO_LAMP_ARRAY`).
+
+The dongle side reuses this module's LampArray descriptor and reports from
+`include/zmk_vfx_pro_rgb/lamp_array_hid.h`.
+
 ## Kconfig Reference
 
 | Option                          | Default | Description                       |
@@ -425,12 +507,24 @@ The report descriptor and report layouts are Microsoft's, from
 | `CONFIG_RGB_PRO_HEAT_GAIN`      | 4       | Heat Zone heat per press (%)      |
 | `CONFIG_RGB_PRO_START_ON`       | y       | Start with RGB on                 |
 | `CONFIG_RGB_PRO_AUTO_OFF_IDLE`  | y       | Turn off when idle                |
+| `CONFIG_RGB_PRO_IDLE_FADE_MS`   | 2000    | Fade-out before idle off (0 = cut) |
 | `CONFIG_RGB_PRO_RANDOM_ON_WAKE` | n       | Random effect after each idle wake |
+| `CONFIG_RGB_PRO_FORWARD_ONLY`   | n       | Dongle: forward `&rgb_pro` to the keyboard, no LEDs |
+| `CONFIG_RGB_PRO_DONGLE_PERIPHERAL` | n     | Keyboard is the only peripheral of a dongle |
+| `CONFIG_RGB_PRO_FORWARD_SYNC`   | y       | Dongle: send layer and BLE state to the keyboard |
+| `CONFIG_RGB_PRO_SYNC_PERIOD_MS` | 2000    | Dongle: how often that state is repeated |
 | `CONFIG_RGB_PRO_FAVORITE`       | y       | Save/clear a favourite pattern    |
 | `CONFIG_RGB_PRO_CAPS_INDICATOR` | n       | Enable caps-lock overlay          |
 | `CONFIG_RGB_PRO_CAPS_KEY`       | 0       | Key position of the caps key      |
 | `CONFIG_RGB_PRO_CAPS_R/G/B`     | 0/255/0 | Caps indicator colour             |
 | `CONFIG_RGB_PRO_CAPS_BLINK_MS`  | 1000    | Caps blink cycle (ms)             |
+| `CONFIG_RGB_PRO_NUM_INDICATOR` | n       | Enable num-lock overlay (steady colour) |
+| `CONFIG_RGB_PRO_NUM_KEY`        | 0       | Key position of the num-lock indicator |
+| `CONFIG_RGB_PRO_NUM_SHOW_WHEN_OFF` | n    | Light the key while num lock is off instead |
+| `CONFIG_RGB_PRO_NUM_R/G/B`      | 0/160/255 | Num indicator colour            |
+| `CONFIG_RGB_PRO_SCROLL_INDICATOR` | n     | Enable scroll-lock overlay (steady colour) |
+| `CONFIG_RGB_PRO_SCROLL_KEY`     | 0       | Key position of the scroll-lock indicator |
+| `CONFIG_RGB_PRO_SCROLL_R/G/B`   | 255/120/0 | Scroll indicator colour         |
 | `CONFIG_RGB_PRO_STATUS_OVERLAY` | n       | Enable output/BT status overlay   |
 | `CONFIG_RGB_PRO_STATUS_LAYER`   | 1       | Layer that shows the status       |
 | `CONFIG_RGB_PRO_STATUS_OUT_KEY` | 0       | Key position of the output toggle |
@@ -443,6 +537,7 @@ The report descriptor and report layouts are Microsoft's, from
 | `CONFIG_RGB_PRO_BATTERY_KEY_COUNT` | 4    | Number of keys in the bar         |
 | `CONFIG_RGB_PRO_LAMP_ARRAY`     | n       | Windows Dynamic Lighting over USB |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_PITCH_UM` | 19050 | Key pitch reported to Windows (µm) |
+| `CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE` | n | Dynamic Lighting through a receiver dongle (Bluetooth) |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_APPLY_BRT` | y | Cap Windows colours with the keyboard brightness |
 
 ## License

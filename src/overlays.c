@@ -2,6 +2,7 @@
  * Status overlays — drawn on top of whatever effect is running.
  *
  *   caps    : blinks a key while caps lock is active
+ *   num/scroll : light a key for num lock / scroll lock (off by default)
  *   status  : BLE/USB output + active profile state, shown on a chosen layer
  *   battery : battery level as a red-to-green bar, shown on a chosen layer
  *
@@ -10,9 +11,21 @@
  */
 
 #include <zmk_vfx_pro_rgb/effects.h>
+#include <zmk_vfx_pro_rgb/commands.h>
 
-#if defined(CONFIG_RGB_PRO_CAPS_INDICATOR) && RGB_PRO_IS_CENTRAL
+/* Any overlay that shows a lock LED of the host. */
+#if defined(CONFIG_RGB_PRO_CAPS_INDICATOR) || defined(CONFIG_RGB_PRO_NUM_INDICATOR) || \
+    defined(CONFIG_RGB_PRO_SCROLL_INDICATOR)
+#define RGBP_LOCK_OVERLAYS 1
+#else
+#define RGBP_LOCK_OVERLAYS 0
+#endif
+
+#if RGBP_LOCK_OVERLAYS && RGB_PRO_IS_CENTRAL
 #include <zmk/hid_indicators.h>
+#elif RGBP_LOCK_OVERLAYS && RGB_PRO_HAS_HOST_INDICATORS
+#include <zmk/event_manager.h>
+#include <zmk/events/hid_indicators_changed.h>
 #endif
 
 #if defined(CONFIG_RGB_PRO_STATUS_OVERLAY) && RGB_PRO_IS_CENTRAL
@@ -20,8 +33,17 @@
 #include <zmk/ble.h>
 #endif
 
-#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR)
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN) || \
+    IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)
 #include <zmk/battery.h>
+#endif
+#if (IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN) || \
+     IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)) && \
+    IS_ENABLED(CONFIG_ZMK_USB)
+#include <zmk/usb.h>
+#define RGBP_USB_POWERED() zmk_usb_is_powered()
+#else
+#define RGBP_USB_POWERED() false
 #endif
 
 #if (defined(CONFIG_RGB_PRO_STATUS_OVERLAY) || defined(CONFIG_RGB_PRO_BATTERY_INDICATOR)) && RGB_PRO_IS_CENTRAL
@@ -53,13 +75,59 @@ static inline bool double_pulse(uint16_t on_ms, uint16_t gap_ms, uint16_t pause_
 #define RED   ((struct led_rgb){255, 0, 0})
 #define GREEN ((struct led_rgb){0, 255, 0})
 #define BLUE  ((struct led_rgb){0, 0, 255})
+#define PURPLE ((struct led_rgb){160, 0, 255}) /* red + blue: receiver dongle */
 #define DIM_W ((struct led_rgb){12, 12, 12})
 
-/* ---- Caps lock (central only: HID indicators come from the host) ---- */
-#if defined(CONFIG_RGB_PRO_CAPS_INDICATOR) && RGB_PRO_IS_CENTRAL
+/* ---- State received from the dongle (used on a peripheral behind one) ---- */
+static volatile uint8_t synced_layer;
+static volatile uint8_t synced_status;
+
+void rgbp_sync_layer(uint8_t layer)   { synced_layer = layer; }
+void rgbp_sync_status(uint8_t packed) { synced_status = packed; }
+
+#if (defined(CONFIG_RGB_PRO_STATUS_OVERLAY) || defined(CONFIG_RGB_PRO_BATTERY_INDICATOR)) && \
+    RGB_PRO_HAS_LAYER_STATE
+static inline uint8_t overlay_layer(void) {
+#if RGB_PRO_IS_CENTRAL
+    return zmk_keymap_highest_layer_active();
+#else
+    return synced_layer;
+#endif
+}
+#endif
+
+/* ---- Lock LEDs (HID indicators come from the host) ---- */
+/* USB HID LED bits: 0 num lock, 1 caps lock, 2 scroll lock. */
+#define RGBP_LED_NUM    0x01
+#define RGBP_LED_CAPS   0x02
+#define RGBP_LED_SCROLL 0x04
+
+#if RGBP_LOCK_OVERLAYS && RGB_PRO_HAS_HOST_INDICATORS
+#if RGB_PRO_IS_CENTRAL
+static inline zmk_hid_indicators_t host_indicators(void) {
+    return zmk_hid_indicators_get_current_profile();
+}
+#else
+/* Peripheral behind a dongle: the state arrives as an event from the central,
+ * and only when it changes. Keep the last value. */
+static volatile zmk_hid_indicators_t peripheral_indicators;
+
+static int host_indicators_listener(const zmk_event_t *eh) {
+    const struct zmk_hid_indicators_changed *ev = as_zmk_hid_indicators_changed(eh);
+    if (ev) peripheral_indicators = ev->indicators;
+    return ZMK_EV_EVENT_BUBBLE;
+}
+ZMK_LISTENER(rgbp_host_indicators, host_indicators_listener);
+ZMK_SUBSCRIPTION(rgbp_host_indicators, zmk_hid_indicators_changed);
+
+static inline zmk_hid_indicators_t host_indicators(void) { return peripheral_indicators; }
+#endif
+#endif /* RGBP_LOCK_OVERLAYS && RGB_PRO_HAS_HOST_INDICATORS */
+
+#if defined(CONFIG_RGB_PRO_CAPS_INDICATOR) && RGB_PRO_HAS_HOST_INDICATORS
 static void caps_overlay(void) {
-    zmk_hid_indicators_t ind = zmk_hid_indicators_get_current_profile();
-    if (!(ind & 0x02)) return; /* bit 1 = caps lock (USB HID spec) */
+    zmk_hid_indicators_t ind = host_indicators();
+    if (!(ind & RGBP_LED_CAPS)) return;
 
 #if IS_ENABLED(CONFIG_RGB_PRO_CAPS_STYLE_DOUBLE)
     bool lit = double_pulse(CONFIG_RGB_PRO_CAPS_DOUBLE_ON_MS,
@@ -79,34 +147,92 @@ static void caps_overlay(void) {
 static void caps_overlay(void) {}
 #endif
 
-/* ---- BLE / USB status (central only: peripherals have no host link) ---- */
-#if defined(CONFIG_RGB_PRO_STATUS_OVERLAY) && RGB_PRO_IS_CENTRAL
+/* Steady colour while the lock is on (or, with SHOW_WHEN_OFF, while it is
+ * off: num lock is on most of the time, so "off" is the state worth seeing). */
+#if defined(CONFIG_RGB_PRO_NUM_INDICATOR) && RGB_PRO_HAS_HOST_INDICATORS
+static void num_overlay(void) {
+    bool on = host_indicators() & RGBP_LED_NUM;
+    if (on == IS_ENABLED(CONFIG_RGB_PRO_NUM_SHOW_WHEN_OFF)) return;
+    paint_key(CONFIG_RGB_PRO_NUM_KEY, (struct led_rgb){CONFIG_RGB_PRO_NUM_R,
+                                                       CONFIG_RGB_PRO_NUM_G,
+                                                       CONFIG_RGB_PRO_NUM_B});
+}
+#else
+static void num_overlay(void) {}
+#endif
+
+#if defined(CONFIG_RGB_PRO_SCROLL_INDICATOR) && RGB_PRO_HAS_HOST_INDICATORS
+static void scroll_overlay(void) {
+    if (!(host_indicators() & RGBP_LED_SCROLL)) return;
+    paint_key(CONFIG_RGB_PRO_SCROLL_KEY, (struct led_rgb){CONFIG_RGB_PRO_SCROLL_R,
+                                                          CONFIG_RGB_PRO_SCROLL_G,
+                                                          CONFIG_RGB_PRO_SCROLL_B});
+}
+#else
+static void scroll_overlay(void) {}
+#endif
+
+/* ---- BLE / USB status (host link: read on the central, from the dongle on a peripheral) ---- */
+#if defined(CONFIG_RGB_PRO_STATUS_OVERLAY) && RGB_PRO_HAS_LAYER_STATE
+struct status_view {
+    bool usb;     /* selected output is USB */
+    int dongle;   /* RGBP_DONGLE_*: output is the receiver dongle (0 = no) */
+    int active;   /* active BLE profile */
+    int state;    /* RGB_PRO_BT_* */
+};
+
+static struct status_view status_now(void) {
+#if RGB_PRO_IS_CENTRAL
+    struct status_view v;
+    v.usb = zmk_endpoint_get_selected().transport == ZMK_TRANSPORT_USB;
+#if defined(CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE)
+    v.dongle = v.usb ? 0 : rgbp_lamp_remote_dongle_state();
+#else
+    v.dongle = 0;
+#endif
+    v.active = zmk_ble_active_profile_index();
+    v.state = zmk_ble_active_profile_is_connected() ? RGB_PRO_BT_CONNECTED
+            : zmk_ble_active_profile_is_open()      ? RGB_PRO_BT_OPEN
+                                                    : RGB_PRO_BT_PAIRED;
+    return v;
+#else
+    uint8_t s = synced_status;
+    return (struct status_view){.usb = RGB_PRO_STATUS_USB(s),
+                                .dongle = 0,
+                                .active = RGB_PRO_STATUS_PROFILE(s),
+                                .state = RGB_PRO_STATUS_STATE(s)};
+#endif
+}
+
 static void status_overlay(void) {
-    if (zmk_keymap_highest_layer_active() != CONFIG_RGB_PRO_STATUS_LAYER) return;
+    if (overlay_layer() != CONFIG_RGB_PRO_STATUS_LAYER) return;
 
     bool on = blink(CONFIG_RGB_PRO_STATUS_BLINK_MS);
+    struct status_view sv = status_now();
 
-    /* Output selector: blue = BLE, red = USB. */
-    struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
-    paint_key(CONFIG_RGB_PRO_STATUS_OUT_KEY,
-              ep.transport == ZMK_TRANSPORT_USB ? RED : BLUE);
+    /* Output selector: blue = BLE, red = USB, purple = receiver dongle
+     * (blinking while the dongle is the chosen output but not connected). */
+    struct led_rgb out = sv.usb ? RED : BLUE;
+    if (sv.dongle) {
+        out = (sv.dongle == 1 || on) ? PURPLE : OFF; /* 1 = RGBP_DONGLE_CONNECTED */
+    }
+    paint_key(CONFIG_RGB_PRO_STATUS_OUT_KEY, out);
 
     /* Profile keys. Only the active profile's real state is queryable
      * through ZMK's public API; the rest are shown dim. */
-    int active = zmk_ble_active_profile_index();
-
     for (int i = 0; i < CONFIG_RGB_PRO_STATUS_BT_COUNT; i++) {
         uint8_t pos = CONFIG_RGB_PRO_STATUS_BT_KEY_BASE + i;
         struct led_rgb c;
 
-        if (i != active) {
+        if (i != sv.active) {
             c = DIM_W;
-        } else if (zmk_ble_active_profile_is_connected()) {
-            c = BLUE;                       /* connected: solid blue */
-        } else if (zmk_ble_active_profile_is_open()) {
+        } else if (sv.state == RGB_PRO_BT_CONNECTED) {
+            c = sv.dongle ? PURPLE : BLUE;  /* connected: solid (purple = dongle) */
+        } else if (sv.state == RGB_PRO_BT_OPEN) {
             c = on ? GREEN : OFF;           /* unpaired: blinking green */
         } else {
-            c = on ? BLUE : OFF;            /* paired, not connected: blinking blue */
+            /* paired, not connected: blinking blue (purple for the dongle) */
+            c = on ? (sv.dongle ? PURPLE : BLUE) : OFF;
         }
         paint_key(pos, c);
     }
@@ -115,26 +241,48 @@ static void status_overlay(void) {
 static void status_overlay(void) {}
 #endif
 
+/* ---- Battery helpers ---- */
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)
+/* Hue sweeps red (0deg) to green (120deg). Anything at or below the floor
+ * stays pure red, so a low battery reads unmistakably as red instead of
+ * drifting into orange. */
+static struct led_rgb battery_colour(uint8_t pct) {
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR)
+    const int floor_pct = CONFIG_RGB_PRO_BATTERY_RED_BELOW;
+#else
+    const int floor_pct = 15;
+#endif
+    uint16_t hue = (pct <= floor_pct)
+        ? 0
+        : (uint16_t)(pct - floor_pct) * 120 / (100 - floor_pct);
+    return rgbp_hsb(hue, 100, 100);
+}
+
+/* Slow breathing between ~30 % and full, 2 s period: "on USB power". */
+static struct led_rgb breathe(struct led_rgb c) {
+    uint8_t s = rgbp_sin8((uint8_t)(k_uptime_get() * 256 / 2000));
+    return rgbp_scale(c, 77 + (uint16_t)s * (255 - 77) / 255);
+}
+#endif
+
 /* ---- Battery level (each half shows its own pack) ---- */
-#if defined(CONFIG_RGB_PRO_BATTERY_INDICATOR) && RGB_PRO_IS_CENTRAL
+#if defined(CONFIG_RGB_PRO_BATTERY_INDICATOR) && RGB_PRO_HAS_LAYER_STATE
 static void battery_overlay(void) {
-    if (zmk_keymap_highest_layer_active() != CONFIG_RGB_PRO_BATTERY_LAYER) return;
+    if (overlay_layer() != CONFIG_RGB_PRO_BATTERY_LAYER) return;
 
     uint8_t pct = zmk_battery_state_of_charge();
     const int count = CONFIG_RGB_PRO_BATTERY_KEY_COUNT;
 
-    /* Hue sweeps red (0deg) to green (120deg). Anything at or below the
-     * floor stays pure red, so a low battery reads unmistakably as red
-     * instead of drifting into orange. */
-    const int floor_pct = CONFIG_RGB_PRO_BATTERY_RED_BELOW;
-    uint16_t hue = (pct <= floor_pct)
-        ? 0
-        : (uint16_t)(pct - floor_pct) * 120 / (100 - floor_pct);
-    struct led_rgb lit = rgbp_hsb(hue, 100, 100);
+    struct led_rgb lit = battery_colour(pct);
 
     /* Bar fill: at least one segment lit while the battery reports > 0. */
     int filled = (pct * count + 99) / 100;
     if (filled > count) filled = count;
+
+    /* On USB power (charging) the bar breathes between ~30 % and full. */
+    if (RGBP_USB_POWERED()) {
+        lit = breathe(lit);
+    }
 
     for (int i = 0; i < count; i++) {
         paint_key(CONFIG_RGB_PRO_BATTERY_KEY_START + i, i < filled ? lit : OFF);
@@ -144,9 +292,35 @@ static void battery_overlay(void) {
 static void battery_overlay(void) {}
 #endif
 
+/* ---- Charging: one key breathes in the battery colour, on every layer ---- */
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)
+static void battery_charge_overlay(void) {
+    if (!RGBP_USB_POWERED()) return;
+    paint_key(CONFIG_RGB_PRO_BATTERY_CHARGE_KEY, breathe(battery_colour(zmk_battery_state_of_charge())));
+}
+#else
+static void battery_charge_overlay(void) {}
+#endif
+
+/* ---- Low battery warning: on every layer, over any effect ---- */
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN)
+static void battery_low_overlay(void) {
+    uint8_t pct = zmk_battery_state_of_charge();
+    /* 0 means "no reading yet"; on USB it is charging, nothing to warn. */
+    if (pct == 0 || pct > CONFIG_RGB_PRO_BATTERY_LOW_PCT || RGBP_USB_POWERED()) return;
+    paint_key(CONFIG_RGB_PRO_BATTERY_LOW_KEY, blink(1000) ? RED : OFF);
+}
+#else
+static void battery_low_overlay(void) {}
+#endif
+
 /* ---- Entry point, called once per frame after the effect renders ---- */
 void rgbp_render_overlays(void) {
     caps_overlay();
+    num_overlay();
+    scroll_overlay();
     status_overlay();
     battery_overlay();
+    battery_low_overlay();
+    battery_charge_overlay();
 }
