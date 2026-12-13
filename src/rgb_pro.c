@@ -414,7 +414,11 @@ static inline void apply_wake_ripple(void) {}
 
 /* PC behind the dongle asleep: lights off until it wakes. */
 #if defined(CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE) && IS_ENABLED(CONFIG_RGB_PRO_HOST_SLEEP_OFF)
-/* Returns true while the lights must stay off (strip already cleared). */
+static void ext_power_set(bool on);
+
+/* Returns true while the lights must stay off. The strip is cleared and its
+ * power cut (WS2812s draw current even when black), as the idle auto-off
+ * does; the tick keeps polling slowly to notice the PC waking. */
 static bool host_sleep_off(void) {
     static bool was_asleep;
     bool asleep = rgbp_lamp_remote_host_asleep();
@@ -422,12 +426,14 @@ static bool host_sleep_off(void) {
         if (!was_asleep) {
             memset(pixels, 0, sizeof(pixels));
             led_strip_update_rgb(led_strip, pixels, STRIP_NUM);
+            ext_power_set(false);
         }
         was_asleep = true;
         return true;
     }
     if (was_asleep) {
         was_asleep = false;
+        ext_power_set(true);
         ripple_begin();
     }
     return false;
@@ -468,9 +474,26 @@ static void clear_strip(void) {
 /* ---- Ext-power (optional) ---- */
 #if DT_NODE_EXISTS(DT_NODELABEL(rgb_pro_pwr))
 static const struct device *led_pwr = DEVICE_DT_GET(DT_NODELABEL(rgb_pro_pwr));
+/* Zephyr regulators are reference-counted: every regulator_enable() needs
+ * its own regulator_disable(). start_anim() runs on every command and every
+ * wake, so calling enable each time piled up references and the single
+ * disable at idle never reached zero: the strip stayed powered. Hold exactly
+ * one reference instead, and adopt the one regulator-boot-on already took at
+ * init, so a disable really turns the strip off. */
 static void ext_power_set(bool on) {
+    static bool init, held;
     if (!led_pwr || !device_is_ready(led_pwr)) return;
-    on ? regulator_enable(led_pwr) : regulator_disable(led_pwr);
+    if (!init) {
+        init = true;
+        held = regulator_is_enabled(led_pwr); /* boot-on reference */
+    }
+    if (on == held) return;
+    int rc = on ? regulator_enable(led_pwr) : regulator_disable(led_pwr);
+    if (rc == 0) {
+        held = on;
+    } else {
+        LOG_WRN("LED power %s failed: %d", on ? "on" : "off", rc);
+    }
 }
 #else
 static void ext_power_set(bool on) { ARG_UNUSED(on); }
