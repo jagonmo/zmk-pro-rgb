@@ -425,9 +425,12 @@ key: blinking red off USB, breathing on USB.
 While charging, the cell voltage reads high (close to full) whatever the real
 charge, and boards without the charger's status pins wired to the MCU cannot
 tell more. On USB power the overlays (bar, charging key) therefore show an
-estimate: the last level read before plugging in, rising by 100 % over
-`CONFIG_RGB_PRO_BATTERY_CHARGE_FULL_MIN` minutes (default 120; roughly
-mAh / charge mA × 60 × 1.2), never above the voltage reading. The level
+estimate: the last level read before plugging in, rising at the rate the
+charger sets, never above the voltage reading. Set the battery
+(`CONFIG_RGB_PRO_BATTERY_CAPACITY_MAH`) and the TP4056 RPROG resistor
+(`CONFIG_RGB_PRO_BATTERY_CHARGE_RPROG_OHM`, I = 1200 V / RPROG, so 1.2 kΩ is
+1000 mA). The model charges at ~90 % of that current up to 80 %, and at half
+the rate after that (constant-voltage taper). The level
 reported to the host over Bluetooth is still ZMK's own.
 
 ### Required options
@@ -570,7 +573,8 @@ The dongle side reuses this module's LampArray descriptor and reports from
 | `CONFIG_RGB_PRO_BATTERY_LOW_KEY` | 0      | Key position of the warning       |
 | `CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR` | n | On USB power one key breathes, every layer |
 | `CONFIG_RGB_PRO_BATTERY_CHARGE_KEY` | 0   | Key position of the charging indicator |
-| `CONFIG_RGB_PRO_BATTERY_CHARGE_FULL_MIN` | 120 | Minutes for a full charge, for the on-USB estimate |
+| `CONFIG_RGB_PRO_BATTERY_CAPACITY_MAH` | 500 | Battery capacity, for the on-USB estimate |
+| `CONFIG_RGB_PRO_BATTERY_CHARGE_RPROG_OHM` | 1200 | TP4056 RPROG (charge current = 1200 V / R) |
 | `CONFIG_RGB_PRO_LAMP_ARRAY`     | n       | Windows Dynamic Lighting over USB |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_PITCH_UM` | 19050 | Key pitch reported to Windows (µm) |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE` | n | Dynamic Lighting through a receiver dongle (Bluetooth) |

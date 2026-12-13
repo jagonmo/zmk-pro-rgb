@@ -367,18 +367,26 @@ config RGB_PRO_BATTERY_CHARGE_KEY
     default 0
     depends on RGB_PRO_BATTERY_CHARGE_INDICATOR
 
-config RGB_PRO_BATTERY_CHARGE_FULL_MIN
-    int "Minutes for a full charge (empty to full), used while on USB"
-    default 120
-    range 10 1440
+config RGB_PRO_BATTERY_CAPACITY_MAH
+    int "Installed battery capacity (mAh)"
+    default 500
+    range 50 20000
     depends on ZMK_BATTERY_REPORTING
     help
-      While charging, the cell voltage reads high, so the battery level
-      shown by the overlays is estimated: the last level before USB was
-      plugged in, rising by 100 % over this many minutes, capped by the
-      voltage reading. Roughly battery mAh / charge current mA x 60 x 1.2.
-      Only the lighting overlays use it; the level reported to the host
-      is ZMK's own.
+      Used with RGB_PRO_BATTERY_CHARGE_RPROG_OHM to estimate the level
+      while charging. The cell voltage reads high while the charger is
+      pushing current, so on USB power the overlays show the last level
+      before plugging in, rising at the charger's rate, capped by the
+      voltage reading. The level reported to the host is ZMK's own.
+
+config RGB_PRO_BATTERY_CHARGE_RPROG_OHM
+    int "TP4056 charge-current resistor RPROG (ohm)"
+    default 1200
+    range 1000 100000
+    depends on ZMK_BATTERY_REPORTING
+    help
+      Sets the charge current: I = 1200 V / RPROG (1.2 kOhm = 1000 mA,
+      2 kOhm = 580 mA, 10 kOhm = 130 mA).
 
 config RGB_PRO_BATTERY_INDICATOR
     bool "Battery level indicator"

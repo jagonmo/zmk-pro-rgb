@@ -253,9 +253,9 @@ static void status_overlay(void) {}
  * the charger is pushing current that voltage reads high (near 4.2 V, so
  * ~100 %) whatever the real charge. The TP4056 status pins are not wired, so
  * on USB power we show an estimate instead: the last level read before USB
- * was plugged in, rising at a fixed rate (a full charge takes
- * RGB_PRO_BATTERY_CHARGE_FULL_MIN), never above the voltage reading, which
- * is an upper bound. Off USB the reading is used as is. */
+ * was plugged in, rising at the rate the charger sets (see below), never
+ * above the voltage reading, which is an upper bound. Off USB the reading is
+ * used as is. */
 #if IS_ENABLED(CONFIG_ZMK_USB)
 static bool on_usb;
 static uint8_t last_off_usb;  /* last level read off USB, 0 = none yet */
@@ -288,6 +288,26 @@ ZMK_SUBSCRIPTION(rgbp_battery_usb, zmk_battery_state_changed);
 ZMK_SUBSCRIPTION(rgbp_battery_usb, zmk_usb_conn_state_changed);
 #endif
 
+/* Charge model. TP4056: I = 1200 V / RPROG (1.2 kOhm -> 1000 mA). Constant
+ * current up to ~80 %, then the constant-voltage phase tapers the current;
+ * modelled as half the rate for the last 20 %. ~90 % of the current ends up
+ * stored. 1 % of C mAh at I mA takes C * 36000 / I ms. */
+#define CHG_MA       (1200000 / CONFIG_RGB_PRO_BATTERY_CHARGE_RPROG_OHM)
+#define CHG_MS_PCT   ((int64_t)CONFIG_RGB_PRO_BATTERY_CAPACITY_MAH * 36000 * 10 / (CHG_MA * 9))
+#define CHG_CC_LIMIT 80
+BUILD_ASSERT(CHG_MA > 0, "RGB_PRO_BATTERY_CHARGE_RPROG_OHM too large");
+
+static int charge_gained_pct(int from, int64_t elapsed_ms) {
+    int gained = 0;
+    if (from < CHG_CC_LIMIT) {
+        int64_t cc_ms = (int64_t)(CHG_CC_LIMIT - from) * CHG_MS_PCT;
+        if (elapsed_ms < cc_ms) return (int)(elapsed_ms / CHG_MS_PCT);
+        gained = CHG_CC_LIMIT - from;
+        elapsed_ms -= cc_ms;
+    }
+    return gained + (int)(elapsed_ms / (2 * CHG_MS_PCT));
+}
+
 static uint8_t battery_level(void) {
     uint8_t pct = zmk_battery_state_of_charge();
 #if IS_ENABLED(CONFIG_ZMK_USB)
@@ -302,8 +322,7 @@ static uint8_t battery_level(void) {
     }
     if (!charge_base) charge_base = pct; /* booted on USB */
 
-    const int64_t ms_per_pct = (int64_t)CONFIG_RGB_PRO_BATTERY_CHARGE_FULL_MIN * 60000 / 100;
-    int64_t est = charge_base + (k_uptime_get() - plugged_ms) / ms_per_pct;
+    int64_t est = charge_base + charge_gained_pct(charge_base, k_uptime_get() - plugged_ms);
     if (est > pct) est = pct;                  /* the voltage reading is an upper bound */
     if (est < charge_base) est = charge_base;  /* ...but never pulls it below the start */
     if (est > 100) est = 100;
