@@ -14,11 +14,16 @@ itself is hardware-agnostic.
 ## Features
 
 - **37 effects** — base patterns, animated, per-key reactive, and custom
-- **Per-key reactivity** — splash, cross, heatmap, digital rain
-- **Status overlays** — caps lock, BLE/USB output, active profile, battery
+- **Per-key reactivity** — splash, cross, heatmap, digital rain, and Heat Zone
+  (an area heatmap that heats up the more you type)
+- **Status overlays** — caps lock, BLE/USB/dongle output, active profile,
+  battery bar, low battery and charging on one key
 - **Windows Dynamic Lighting** — optional HID LampArray over USB, no vendor software
 - **Runtime controls** — hue, brightness, speed, effect cycling
 - **Random on wake** — a fresh effect and colour every time you come back
+- **Favourites** — save the current look per Bluetooth profile (and USB); it
+  comes back when you switch to that output, at boot and on wake
+- **Idle fade** — the lights dim out before the idle auto-off
 - **Split support** — both halves stay in sync through ZMK's global behaviour locality
 - **Fully configurable** via Kconfig (no code changes needed)
 
@@ -258,6 +263,13 @@ Tap to save, hold to clear, on one key:
 Needs `CONFIG_SETTINGS` (on by default with ZMK Bluetooth). Turn the feature
 off with `CONFIG_RGB_PRO_FAVORITE=n`.
 
+## Idle fade
+
+With `CONFIG_RGB_PRO_AUTO_OFF_IDLE=y`, the lights dim to black over
+`CONFIG_RGB_PRO_IDLE_FADE_MS` (default 2000 ms) when ZMK reports the keyboard
+idle, then switch off. A key press during the fade brings them straight back.
+Set it to 0 to switch off at once.
+
 ## Split keyboards
 
 Both halves run their own copy of the module and drive their own strip. The
@@ -382,6 +394,11 @@ Shown while a chosen layer is held:
 | Active profile | Not paired | Blinking green |
 | Other profiles | — | Dim white |
 
+The keyboard recognises the receiver dongle by its address, which it learns
+the first time the dongle connects (the dongle writes to the lamp service
+right away) and keeps in flash, so "dongle chosen but switched off" still
+shows after a reboot. Clearing the dongle's profile ends the match.
+
 > Non-active profiles show dim because ZMK keeps its profile table private to
 > `app/src/ble.c`; only the active profile's state is reachable from a module.
 
@@ -412,6 +429,9 @@ key: blinking red off USB, breathing on USB.
 | Caps     | `CONFIG_ZMK_HID_INDICATORS=y`     |
 | Status   | `CONFIG_ZMK_BLE=y`                |
 | Battery  | `CONFIG_ZMK_BATTERY_REPORTING=y`  |
+| Low battery | `CONFIG_ZMK_BATTERY_REPORTING=y` |
+| Charging | `CONFIG_ZMK_BATTERY_REPORTING=y`, `CONFIG_ZMK_USB=y` |
+| Dongle colours in Status | `CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE=y` |
 
 ## Windows Dynamic Lighting (HID LampArray)
 
@@ -513,7 +533,7 @@ The dongle side reuses this module's LampArray descriptor and reports from
 | `CONFIG_RGB_PRO_DONGLE_PERIPHERAL` | n     | Keyboard is the only peripheral of a dongle |
 | `CONFIG_RGB_PRO_FORWARD_SYNC`   | y       | Dongle: send layer and BLE state to the keyboard |
 | `CONFIG_RGB_PRO_SYNC_PERIOD_MS` | 2000    | Dongle: how often that state is repeated |
-| `CONFIG_RGB_PRO_FAVORITE`       | y       | Save/clear a favourite pattern    |
+| `CONFIG_RGB_PRO_FAVORITE`       | y       | Favourite pattern per output (BT profile / USB) |
 | `CONFIG_RGB_PRO_CAPS_INDICATOR` | n       | Enable caps-lock overlay          |
 | `CONFIG_RGB_PRO_CAPS_KEY`       | 0       | Key position of the caps key      |
 | `CONFIG_RGB_PRO_CAPS_R/G/B`     | 0/255/0 | Caps indicator colour             |
@@ -535,6 +555,12 @@ The dongle side reuses this module's LampArray descriptor and reports from
 | `CONFIG_RGB_PRO_BATTERY_LAYER`  | 1       | Layer that shows the battery bar  |
 | `CONFIG_RGB_PRO_BATTERY_KEY_START` | 0    | First key of the bar              |
 | `CONFIG_RGB_PRO_BATTERY_KEY_COUNT` | 4    | Number of keys in the bar         |
+| `CONFIG_RGB_PRO_BATTERY_RED_BELOW` | 15   | Level that shows pure red (%)     |
+| `CONFIG_RGB_PRO_BATTERY_LOW_WARN` | n     | Low battery: one key blinks red, every layer |
+| `CONFIG_RGB_PRO_BATTERY_LOW_PCT` | 15     | Low battery threshold (%)         |
+| `CONFIG_RGB_PRO_BATTERY_LOW_KEY` | 0      | Key position of the warning       |
+| `CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR` | n | On USB power one key breathes, every layer |
+| `CONFIG_RGB_PRO_BATTERY_CHARGE_KEY` | 0   | Key position of the charging indicator |
 | `CONFIG_RGB_PRO_LAMP_ARRAY`     | n       | Windows Dynamic Lighting over USB |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_PITCH_UM` | 19050 | Key pitch reported to Windows (µm) |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE` | n | Dynamic Lighting through a receiver dongle (Bluetooth) |
