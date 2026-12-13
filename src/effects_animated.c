@@ -146,8 +146,44 @@ static void e_pixel_rain(void) {
 }
 
 /* ---- Dispatch ---- */
+/* Starlight: a dim base-hue field with stars that fade in and out on random
+ * keys, each a little off the base hue. Speed sets how many stars appear and
+ * how fast they twinkle. */
+static uint8_t star_lvl[NKEYS];
+static int8_t star_dir[NKEYS];   /* +1 rising, -1 falling, 0 idle */
+static int8_t star_hue[NKEYS];   /* offset from the base hue, degrees */
+
+static void e_starlight(void) {
+    const uint8_t rise = 10 + state.speed * 3;  /* 0->255 in ~0.3-0.8 s */
+    const uint8_t fall = 4 + state.speed;       /* ~0.6-1.8 s back down */
+
+    /* About 1.5 + speed/2 new stars a second at 30 fps. */
+    if (rgbp_rand8() < 12 + state.speed * 6) {
+        uint8_t k = rgbp_rand8() % NKEYS;
+        if (star_dir[k] == 0) {
+            star_dir[k] = 1;
+            star_hue[k] = (int8_t)((int)(rgbp_rand8() % 61) - 30);
+        }
+    }
+
+    const uint8_t v_min = state.brt / 8;
+    for (int i = 0; i < NKEYS; i++) {
+        if (star_dir[i] > 0) {
+            star_lvl[i] = star_lvl[i] > 255 - rise ? 255 : star_lvl[i] + rise;
+            if (star_lvl[i] == 255) star_dir[i] = -1;
+        } else if (star_dir[i] < 0) {
+            star_lvl[i] = star_lvl[i] < fall ? 0 : star_lvl[i] - fall;
+            if (star_lvl[i] == 0) star_dir[i] = 0;
+        }
+        uint16_t h = (uint16_t)((state.hue + 360 + star_hue[i]) % 360);
+        uint8_t v = v_min + (uint32_t)(state.brt - v_min) * star_lvl[i] / 255;
+        pixels[i] = rgbp_hsb(star_lvl[i] ? h : state.hue, state.sat, v);
+    }
+}
+
 void rgbp_render_animated(enum rgb_pro_effect eff) {
     switch (eff) {
+    case RGB_PRO_EFF_STARLIGHT:            e_starlight(); break;
     case RGB_PRO_EFF_RAINDROPS:            e_raindrops(false); break;
     case RGB_PRO_EFF_JELLYBEAN_RAINDROPS:  e_raindrops(true); break;
     case RGB_PRO_EFF_HUE_BREATHING:        e_hue_breathing(); break;

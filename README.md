@@ -3,7 +3,7 @@
 > Module name: `zmk-vfx-pro-rgb` &nbsp;•&nbsp; Repository: `zmk-pro-rgb`
 
 A ZMK module that replaces the stock RGB underglow with a full **per-key
-reactive RGB system**, featuring 37 animated effects ported from QMK's
+reactive RGB system**, featuring 40 animated effects ported from QMK's
 RGB Matrix.
 
 Designed to be **reusable across any ZMK keyboard** with WS2812/SK6812
@@ -13,7 +13,7 @@ itself is hardware-agnostic.
 
 ## Features
 
-- **37 effects** — base patterns, animated, per-key reactive, and custom
+- **40 effects** — base patterns, animated, per-key reactive, and custom
 - **Per-key reactivity** — splash, cross, heatmap, digital rain, and Heat Zone
   (an area heatmap that heats up the more you type)
 - **Status overlays** — caps lock, BLE/USB/dongle output, active profile,
@@ -170,52 +170,70 @@ rgb_pro_pwr: rgb_pro_pwr {
 
 ## Effects
 
-| #  | Name                    | Type     |
-|----|-------------------------|----------|
-| 1  | Solid                   | Base     |
-| 2  | Breathing               | Base     |
-| 3  | Band Saturation         | Base     |
-| 4  | Band Value              | Base     |
-| 5  | Band Pinwheel Sat       | Base     |
-| 6  | Band Pinwheel Val       | Base     |
-| 7  | Band Spiral Sat         | Base     |
-| 8  | Band Spiral Val         | Base     |
-| 9  | Cycle All               | Base     |
-| 10 | Cycle Left-Right        | Base     |
-| 11 | Cycle Up-Down           | Base     |
-| 12 | Rainbow Moving Chevron  | Base     |
-| 13 | Cycle Out-In            | Base     |
-| 14 | Cycle Out-In Dual       | Base     |
-| 15 | Cycle Pinwheel          | Base     |
-| 16 | Cycle Spiral            | Base     |
-| 17 | Dual Beacon             | Base     |
-| 18 | Rainbow Beacon          | Base     |
-| 19 | Rainbow Pinwheels       | Base     |
-| 20 | Raindrops               | Animated |
-| 21 | Jellybean Raindrops     | Animated |
-| 22 | Hue Breathing           | Animated |
-| 23 | Hue Pendulum            | Animated |
-| 24 | Hue Wave                | Animated |
-| 25 | Pixel Fractal           | Animated |
-| 26 | Pixel Flow              | Animated |
-| 27 | Pixel Rain              | Animated |
-| 28 | Typing Heatmap          | Reactive |
-| 29 | Digital Rain            | Reactive |
-| 30 | Solid Reactive Simple   | Reactive |
-| 31 | Solid Reactive          | Reactive |
-| 32 | Solid Reactive Cross    | Reactive |
-| 33 | Splash                  | Reactive |
-| 34 | Heat Zone               | Reactive |
-| 35 | Flag                    | Extra    |
-| 36 | Layer Color             | Extra    |
-| 37 | Complement              | Extra    |
+| #  | Name                    | Group          |
+|----|-------------------------|----------------|
+| 1  | Solid                   | Calm           |
+| 2  | Breathing               | Calm           |
+| 3  | Hue Breathing           | Calm           |
+| 4  | Starlight               | Calm           |
+| 5  | Flag                    | Calm           |
+| 6  | Band Saturation         | Gradient       |
+| 7  | Band Value              | Gradient       |
+| 8  | Band Pinwheel Sat       | Gradient       |
+| 9  | Band Pinwheel Val       | Gradient       |
+| 10 | Band Spiral Sat         | Gradient       |
+| 11 | Band Spiral Val         | Gradient       |
+| 12 | Cycle All               | Rainbow sweep  |
+| 13 | Cycle Left-Right        | Rainbow sweep  |
+| 14 | Cycle Up-Down           | Rainbow sweep  |
+| 15 | Rainbow Moving Chevron  | Rainbow sweep  |
+| 16 | Hue Wave                | Rainbow sweep  |
+| 17 | Hue Pendulum            | Rainbow sweep  |
+| 18 | Cycle Out-In            | Rainbow radial |
+| 19 | Cycle Out-In Dual       | Rainbow radial |
+| 20 | Cycle Pinwheel          | Rainbow radial |
+| 21 | Cycle Spiral            | Rainbow radial |
+| 22 | Rainbow Pinwheels       | Rainbow radial |
+| 23 | Rainbow Beacon          | Rainbow radial |
+| 24 | Dual Beacon             | Rainbow radial |
+| 25 | Raindrops               | Particles      |
+| 26 | Jellybean Raindrops     | Particles      |
+| 27 | Pixel Rain              | Particles      |
+| 28 | Digital Rain            | Particles      |
+| 29 | Pixel Flow              | Particles      |
+| 30 | Pixel Fractal           | Particles      |
+| 31 | Solid Reactive Simple   | Typing         |
+| 32 | Solid Reactive          | Typing         |
+| 33 | Complement              | Typing         |
+| 34 | Layer Color             | Typing         |
+| 35 | Solid Reactive Cross    | Typing         |
+| 36 | Splash                  | Typing         |
+| 37 | Trail                   | Typing         |
+| 38 | Typing Heatmap          | Typing         |
+| 39 | Heat Zone               | Typing         |
+| 40 | Typing Speed            | Typing         |
+
+`RGBP_EFF` / `RGBP_EFR` step through them in this order, so the next effect
+is a variation of the one before. (Internally each effect keeps a fixed id,
+because favourites store it; the order is a separate table.)
+
+### Starlight, Trail and Typing Speed
+
+- **Starlight** — a dim field in the base hue with stars fading in and out
+  on random keys, each a little off the base hue. Speed sets how many.
+- **Trail** — keys you press leave a comet tail: the newest glows in the base
+  hue, older ones dim and drift round the colour wheel (~3 s at speed 1,
+  ~1 s at 10).
+- **Typing Speed** — the whole board follows your typing speed: calm cyan at
+  rest, through green and yellow to red at `CONFIG_RGB_PRO_WPM_MAX` words per
+  minute (default 100), slightly brighter the faster you type.
 
 ### Heat Zone
 
 An area heatmap. Each press warms a round zone centred on the key
 (`CONFIG_RGB_PRO_HEAT_RADIUS`), and heat adds up the more you type there:
 blue → green → yellow → red. Areas you stop using cool back to
-blue; the effect speed sets how fast they cool. Typing Heatmap (#28), by
+blue; the effect speed sets how fast they cool. Typing Heatmap, by
 contrast, only lights the exact key and fades within a second.
 
 ## Random on wake
@@ -263,6 +281,18 @@ Tap to save, hold to clear, on one key:
 
 Needs `CONFIG_SETTINGS` (on by default with ZMK Bluetooth). Turn the feature
 off with `CONFIG_RGB_PRO_FAVORITE=n`.
+
+## Transitions and gamma
+
+Changing effect, hue, saturation or brightness, by key, random pick,
+favourite or profile switch, cross-fades from the old look to the new one
+over `CONFIG_RGB_PRO_TRANSITION_MS` (default 300 ms, 0 = instant).
+
+`CONFIG_RGB_PRO_GAMMA=y` maps the effects through a 2.2 gamma curve so equal
+brightness steps look equal. The same brightness setting looks dimmer with it
+(~45-50 % looks like the old 20 %), so raise `CONFIG_RGB_PRO_BRT_START` and
+re-save favourites. Status overlays and Windows Dynamic Lighting colours are
+not changed.
 
 ## Idle fade
 
@@ -548,6 +578,9 @@ wake ripple) when it wakes.
 | `CONFIG_RGB_PRO_AUTO_OFF_IDLE`  | y       | Turn off when idle                |
 | `CONFIG_RGB_PRO_IDLE_FADE_MS`   | 2000    | Fade-out before idle off (0 = cut) |
 | `CONFIG_RGB_PRO_WAKE_RIPPLE_MS` | 500     | Wake ripple duration (0 = off)    |
+| `CONFIG_RGB_PRO_TRANSITION_MS` | 300     | Cross-fade on effect/colour change (0 = off) |
+| `CONFIG_RGB_PRO_GAMMA`          | n       | Gamma-correct the effects         |
+| `CONFIG_RGB_PRO_WPM_MAX`        | 100     | Typing Speed: WPM shown as red    |
 | `CONFIG_RGB_PRO_RANDOM_ON_WAKE` | n       | Random effect after each idle wake |
 | `CONFIG_RGB_PRO_FORWARD_ONLY`   | n       | Dongle: forward `&rgb_pro` to the keyboard, no LEDs |
 | `CONFIG_RGB_PRO_DONGLE_PERIPHERAL` | n     | Keyboard is the only peripheral of a dongle |

@@ -21,6 +21,8 @@ static struct press hist[HIST];
 static uint8_t hist_head;
 
 static void heat_deposit(uint8_t src); /* fwd, see "Heat zone" below */
+static void trail_note(uint8_t led);   /* fwd, see "Trail" below */
+static void wpm_note(void);            /* fwd, see "Typing speed" below */
 
 /* Called by the core listener path via this helper (see note in core). */
 void rgbp_reactive_note_press(uint8_t led); /* fwd */
@@ -29,6 +31,12 @@ void rgbp_reactive_note_press(uint8_t led) {
      * invisibly in the background and greets you when you switch to it. */
     if (state.effect == RGB_PRO_EFF_HEAT_ZONE) {
         heat_deposit(led);
+    }
+    if (state.effect == RGB_PRO_EFF_TRAIL) {
+        trail_note(led);
+    }
+    if (state.effect == RGB_PRO_EFF_WPM_AMBIENT) {
+        wpm_note();
     }
     hist[hist_head].led = led;
     /* Wall-clock, not state.phase: phase rewinds when the direction is
@@ -225,6 +233,80 @@ static void e_heat_zone(void) {
     }
 }
 
+/* ---- Trail ----
+ * Keys you press leave a comet tail: the newest key glows in the base hue
+ * (whiter at the very start), older ones dim and drift round the colour
+ * wheel, so a word you type shows as a fading streak. Speed sets how long
+ * the tail lasts (~3 s at 1, ~1 s at 10). */
+static uint8_t trail[NKEYS];
+static int64_t trail_last_ms;
+
+static void trail_note(uint8_t led) {
+    if (k_uptime_get() - trail_last_ms > 1000) memset(trail, 0, sizeof(trail));
+    trail[led] = 255;
+}
+
+static void e_trail(void) {
+    int64_t now = k_uptime_get();
+    if (now - trail_last_ms > 1000) memset(trail, 0, sizeof(trail));
+    trail_last_ms = now;
+
+    const uint8_t dec = 2 + state.speed * 6 / 10;
+    for (int i = 0; i < NKEYS; i++) {
+        uint8_t l = trail[i];
+        if (!l) {
+            pixels[i] = (struct led_rgb){0, 0, 0};
+            continue;
+        }
+        uint16_t h = (state.hue + (uint32_t)(255 - l) * 150 / 255) % 360;
+        /* First ~0.2 s: desaturated head. */
+        uint8_t s = l > 230 ? (uint32_t)state.sat * (255 - l) / 25 : state.sat;
+        pixels[i] = rgbp_hsb(h, s, (uint32_t)state.brt * l / 255);
+        trail[i] = l > dec ? l - dec : 0;
+    }
+}
+
+/* ---- Typing speed ----
+ * The whole board follows how fast you type: calm cyan at rest, through
+ * green and yellow to red at RGB_PRO_WPM_MAX words per minute, a little
+ * brighter the faster you go, with a slow shimmer so it is not flat.
+ * Presses feed an exponential average with a ~3 s time constant:
+ * presses/min = avg / 3 s * 60 s, words = presses / 5, so WPM = avg * 4. */
+#define WPM_TAU_MS 3000
+static uint32_t wpm_acc_q8;      /* averaged presses, x256 */
+static uint32_t wpm_shown_q8;    /* eased display value, WPM x256 */
+static int64_t wpm_last_ms;
+
+static void wpm_note(void) { wpm_acc_q8 += 256; }
+
+static void e_wpm_ambient(void) {
+    int64_t now = k_uptime_get();
+    int64_t dt = now - wpm_last_ms;
+    wpm_last_ms = now;
+    if (dt > 1000) { /* (re)entered the effect: start at rest */
+        wpm_acc_q8 = 0;
+        wpm_shown_q8 = 0;
+        dt = 0;
+    }
+    wpm_acc_q8 -= (uint32_t)((uint64_t)wpm_acc_q8 * dt / WPM_TAU_MS);
+
+    uint32_t target_q8 = wpm_acc_q8 * 12000 / WPM_TAU_MS; /* x4 for 3 s */
+    wpm_shown_q8 += ((int32_t)target_q8 - (int32_t)wpm_shown_q8) / 8;
+
+    uint32_t wpm = wpm_shown_q8 >> 8;
+    if (wpm > CONFIG_RGB_PRO_WPM_MAX) wpm = CONFIG_RGB_PRO_WPM_MAX;
+    uint16_t hue = 190 - (uint16_t)(190 * wpm / CONFIG_RGB_PRO_WPM_MAX); /* cyan -> red */
+    uint32_t v_base = (uint32_t)state.brt * (40 + 60 * wpm / CONFIG_RGB_PRO_WPM_MAX) / 100;
+
+    for (int i = 0; i < NKEYS; i++) {
+        /* +-15 % shimmer drifting left to right. */
+        uint8_t w = rgbp_sin8((uint8_t)(led_col[i] * 16 + (state.phase >> 1)));
+        uint32_t v = v_base * (217 + (uint32_t)w * 38 / 255) / 255;
+        if (v > state.brt) v = state.brt;
+        pixels[i] = rgbp_hsb(hue, state.sat, (uint8_t)v);
+    }
+}
+
 /* Digital rain: green columns with falling bright heads. */
 static void e_digital_rain(void) {
     for (int i = 0; i < NKEYS; i++) {
@@ -254,6 +336,8 @@ void rgbp_render_reactive(enum rgb_pro_effect eff) {
     case RGB_PRO_EFF_SOLID_REACTIVE_CROSS:      e_spatial(1, true,  false); break;
     case RGB_PRO_EFF_SPLASH:                    e_spatial(3, true,  false); break;
     case RGB_PRO_EFF_HEAT_ZONE:                 e_heat_zone(); break;
+    case RGB_PRO_EFF_TRAIL:                     e_trail(); break;
+    case RGB_PRO_EFF_WPM_AMBIENT:               e_wpm_ambient(); break;
     default: {
         struct led_rgb base = rgbp_hsb(state.hue, state.sat, state.brt / 6);
         for (int i = 0; i < NKEYS; i++) {

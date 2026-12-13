@@ -104,6 +104,13 @@ enum rgb_pro_effect {
     RGB_PRO_EFF_LAYER_COLOR,
     RGB_PRO_EFF_COMPLEMENT,
 
+    /* Added later. Ids are stored in flash (favourites), so new effects are
+     * appended here and never inserted above; the order you cycle through
+     * them is the separate effect_cycle_order[] table in rgb_pro.c. */
+    RGB_PRO_EFF_STARLIGHT,
+    RGB_PRO_EFF_TRAIL,
+    RGB_PRO_EFF_WPM_AMBIENT,
+
     RGB_PRO_EFF_NUM,
 };
 

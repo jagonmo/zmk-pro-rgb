@@ -3,7 +3,7 @@ menuconfig RGB_PRO
     select LED_STRIP
     help
       Per-key reactive RGB system for ZMK keyboards with WS2812 addressable
-      LEDs. Replaces the stock RGB underglow with 37 animated effects.
+      LEDs. Replaces the stock RGB underglow with 40 animated effects.
       Requires a board-specific LED mapping header.
 
 if RGB_PRO
@@ -113,6 +113,30 @@ config RGB_PRO_POSITION_OFFSET
 config RGB_PRO_AUTO_OFF_IDLE
     bool "Turn off LEDs when keyboard is idle"
     default y
+
+config RGB_PRO_GAMMA
+    bool "Gamma-correct the effects (even-looking brightness steps)"
+    default n
+    help
+      Maps the effect colours through a 2.2 gamma curve so equal brightness
+      steps look equal to the eye. The same brightness setting looks dimmer
+      than without it (20 % now looks like ~5 %), so raise the brightness
+      to taste; ~45-50 % looks like the old 20 %. Status overlays and
+      Windows Dynamic Lighting colours are not changed.
+
+config RGB_PRO_TRANSITION_MS
+    int "Cross-fade when the effect or colour changes (ms, 0 = off)"
+    default 300
+    range 0 2000
+    help
+      Changing effect, hue, saturation or brightness (keys, random pick,
+      favourite, profile switch) fades from the old look to the new one
+      over this time instead of switching at once.
+
+config RGB_PRO_WPM_MAX
+    int "Typing Speed effect: WPM shown as full red"
+    default 100
+    range 20 250
 
 config RGB_PRO_WAKE_RIPPLE_MS
     int "Wake ripple duration (ms, 0 = lights come back at once)"

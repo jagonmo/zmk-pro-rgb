@@ -310,11 +310,136 @@ static void decay_reactive(void) {
 /* ---- Dispatch ---- */
 static void render_current(void) {
     enum rgb_pro_effect e = state.effect;
-    if      (e >= RGB_PRO_EFF_FLAG)            rgbp_render_extra(e);
+    if      (e == RGB_PRO_EFF_STARLIGHT)       rgbp_render_animated(e);
+    else if (e >= RGB_PRO_EFF_TRAIL)           rgbp_render_reactive(e);
+    else if (e >= RGB_PRO_EFF_FLAG)            rgbp_render_extra(e);
     else if (e >= RGB_PRO_EFF_TYPING_HEATMAP)  rgbp_render_reactive(e);
     else if (e >= RGB_PRO_EFF_RAINDROPS)       rgbp_render_animated(e);
     else                                       rgbp_render_base(e);
 }
+
+/* ---- Cycle order ----
+ * RGBP_EFF / RGBP_EFR step through the effects in this order: similar looks
+ * sit together, so the next effect is a variation of the last one rather
+ * than a jump across styles. Effect ids (the enum) never change, because
+ * favourites store them in flash; only this table decides the order. */
+static const uint8_t effect_cycle_order[] = {
+    /* Calm: one colour, slow */
+    RGB_PRO_EFF_SOLID, RGB_PRO_EFF_BREATHING, RGB_PRO_EFF_HUE_BREATHING,
+    RGB_PRO_EFF_STARLIGHT, RGB_PRO_EFF_FLAG,
+    /* Gradients from the base hue */
+    RGB_PRO_EFF_BAND_SAT, RGB_PRO_EFF_BAND_VAL,
+    RGB_PRO_EFF_BAND_PINWHEEL_SAT, RGB_PRO_EFF_BAND_PINWHEEL_VAL,
+    RGB_PRO_EFF_BAND_SPIRAL_SAT, RGB_PRO_EFF_BAND_SPIRAL_VAL,
+    /* Rainbow, sweeping across */
+    RGB_PRO_EFF_CYCLE_ALL, RGB_PRO_EFF_CYCLE_LEFT_RIGHT, RGB_PRO_EFF_CYCLE_UP_DOWN,
+    RGB_PRO_EFF_RAINBOW_MOVING_CHEVRON, RGB_PRO_EFF_HUE_WAVE, RGB_PRO_EFF_HUE_PENDULUM,
+    /* Rainbow, round a centre */
+    RGB_PRO_EFF_CYCLE_OUT_IN, RGB_PRO_EFF_CYCLE_OUT_IN_DUAL,
+    RGB_PRO_EFF_CYCLE_PINWHEEL, RGB_PRO_EFF_CYCLE_SPIRAL,
+    RGB_PRO_EFF_RAINBOW_PINWHEELS, RGB_PRO_EFF_RAINBOW_BEACON, RGB_PRO_EFF_DUAL_BEACON,
+    /* Particles */
+    RGB_PRO_EFF_RAINDROPS, RGB_PRO_EFF_JELLYBEAN_RAINDROPS, RGB_PRO_EFF_PIXEL_RAIN,
+    RGB_PRO_EFF_DIGITAL_RAIN, RGB_PRO_EFF_PIXEL_FLOW, RGB_PRO_EFF_PIXEL_FRACTAL,
+    /* Typing */
+    RGB_PRO_EFF_SOLID_REACTIVE_SIMPLE, RGB_PRO_EFF_SOLID_REACTIVE, RGB_PRO_EFF_COMPLEMENT,
+    RGB_PRO_EFF_LAYER_COLOR, RGB_PRO_EFF_SOLID_REACTIVE_CROSS, RGB_PRO_EFF_SPLASH,
+    RGB_PRO_EFF_TRAIL, RGB_PRO_EFF_TYPING_HEATMAP, RGB_PRO_EFF_HEAT_ZONE,
+    RGB_PRO_EFF_WPM_AMBIENT,
+};
+BUILD_ASSERT(ARRAY_SIZE(effect_cycle_order) == RGB_PRO_EFF_NUM,
+             "every effect must appear exactly once in effect_cycle_order");
+
+static enum rgb_pro_effect effect_step(enum rgb_pro_effect cur, int dir) {
+    int pos = 0;
+    for (int i = 0; i < RGB_PRO_EFF_NUM; i++) {
+        if (effect_cycle_order[i] == cur) { pos = i; break; }
+    }
+    pos = (pos + dir + RGB_PRO_EFF_NUM) % RGB_PRO_EFF_NUM;
+    return (enum rgb_pro_effect)effect_cycle_order[pos];
+}
+
+/* ---- Gamma ----
+ * The eye sees LED brightness on a curve, not linearly: without correction
+ * the low settings jump a lot and the top ones barely change. With
+ * RGB_PRO_GAMMA the effect layer is mapped through a 2.2 curve, so equal
+ * brightness steps look equal. Overlays and Windows Dynamic Lighting colours
+ * are left as they are. Any non-zero value stays at least 1. */
+#if IS_ENABLED(CONFIG_RGB_PRO_GAMMA)
+static const uint8_t gamma22[256] = {
+      0,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
+      1,   1,   1,   1,   1,   1,   1,   1,   1,   2,   2,   2,   2,   2,   2,   2,
+      3,   3,   3,   3,   3,   4,   4,   4,   4,   5,   5,   5,   5,   6,   6,   6,
+      6,   7,   7,   7,   8,   8,   8,   9,   9,   9,  10,  10,  11,  11,  11,  12,
+     12,  13,  13,  13,  14,  14,  15,  15,  16,  16,  17,  17,  18,  18,  19,  19,
+     20,  20,  21,  22,  22,  23,  23,  24,  25,  25,  26,  26,  27,  28,  28,  29,
+     30,  30,  31,  32,  33,  33,  34,  35,  35,  36,  37,  38,  39,  39,  40,  41,
+     42,  43,  43,  44,  45,  46,  47,  48,  49,  49,  50,  51,  52,  53,  54,  55,
+     56,  57,  58,  59,  60,  61,  62,  63,  64,  65,  66,  67,  68,  69,  70,  71,
+     73,  74,  75,  76,  77,  78,  79,  81,  82,  83,  84,  85,  87,  88,  89,  90,
+     91,  93,  94,  95,  97,  98,  99, 100, 102, 103, 105, 106, 107, 109, 110, 111,
+    113, 114, 116, 117, 119, 120, 121, 123, 124, 126, 127, 129, 130, 132, 133, 135,
+    137, 138, 140, 141, 143, 145, 146, 148, 149, 151, 153, 154, 156, 158, 159, 161,
+    163, 165, 166, 168, 170, 172, 173, 175, 177, 179, 181, 182, 184, 186, 188, 190,
+    192, 194, 196, 197, 199, 201, 203, 205, 207, 209, 211, 213, 215, 217, 219, 221,
+    223, 225, 227, 229, 231, 234, 236, 238, 240, 242, 244, 246, 248, 251, 253, 255,
+};
+static void apply_gamma(void) {
+    for (int i = 0; i < NKEYS; i++) {
+        pixels[i].r = gamma22[pixels[i].r];
+        pixels[i].g = gamma22[pixels[i].g];
+        pixels[i].b = gamma22[pixels[i].b];
+    }
+}
+#else
+static inline void apply_gamma(void) {}
+#endif
+
+/* ---- Transitions ----
+ * When the effect or its colour, saturation or brightness changes (keys,
+ * random pick, favourite, profile switch), the old frame fades into the new
+ * one over RGB_PRO_TRANSITION_MS instead of switching at once. */
+#if CONFIG_RGB_PRO_TRANSITION_MS > 0
+static struct led_rgb fx_last[NKEYS];   /* last effect frame shown */
+static struct led_rgb fx_from[NKEYS];   /* frame we are fading from */
+static bool fx_valid;
+static int64_t fx_start;
+static struct { uint8_t effect; uint16_t hue; uint8_t sat, brt; } fx_key;
+
+static void transition_reset(void) { fx_valid = false; fx_start = 0; }
+
+static void apply_transition(void) {
+    bool changed = fx_key.effect != state.effect || fx_key.hue != state.hue ||
+                   fx_key.sat != state.sat || fx_key.brt != state.brt;
+    fx_key.effect = state.effect;
+    fx_key.hue = state.hue;
+    fx_key.sat = state.sat;
+    fx_key.brt = state.brt;
+
+    if (changed && fx_valid) {
+        memcpy(fx_from, fx_last, sizeof(fx_from));
+        fx_start = k_uptime_get();
+    }
+    if (fx_start) {
+        int64_t t = k_uptime_get() - fx_start;
+        if (t >= CONFIG_RGB_PRO_TRANSITION_MS) {
+            fx_start = 0;
+        } else {
+            int32_t a = (int32_t)(t * 256 / CONFIG_RGB_PRO_TRANSITION_MS);
+            for (int i = 0; i < NKEYS; i++) {
+                pixels[i].r = fx_from[i].r + ((pixels[i].r - fx_from[i].r) * a >> 8);
+                pixels[i].g = fx_from[i].g + ((pixels[i].g - fx_from[i].g) * a >> 8);
+                pixels[i].b = fx_from[i].b + ((pixels[i].b - fx_from[i].b) * a >> 8);
+            }
+        }
+    }
+    memcpy(fx_last, pixels, sizeof(fx_last));
+    fx_valid = true;
+}
+#else
+static inline void transition_reset(void) {}
+static inline void apply_transition(void) {}
+#endif
 
 /* ---- Tick ---- */
 static void rgb_pro_tick(struct k_work *work);
@@ -451,9 +576,15 @@ static void rgb_pro_tick(struct k_work *work) {
     }
 #if defined(CONFIG_RGB_PRO_LAMP_RENDER)
     /* Windows Dynamic Lighting owns the lamps while it is in host mode. */
-    if (!rgbp_lamp_array_render())
+    if (rgbp_lamp_array_render()) {
+        transition_reset(); /* coming back: no fade from a stale frame */
+    } else
 #endif
+    {
         render_current();
+        apply_gamma();
+        apply_transition();
+    }
     decay_reactive();
     rgbp_render_overlays();
 #if IS_ENABLED(CONFIG_RGB_PRO_FAVORITE)
@@ -501,7 +632,7 @@ static void ext_power_set(bool on) { ARG_UNUSED(on); }
 
 static bool anim_running;
 static void start_anim(void) { anim_running = true; ext_power_set(true); k_work_reschedule(&rgb_pro_work, K_NO_WAIT); }
-static void stop_anim(void) { anim_running = false; k_work_cancel_delayable(&rgb_pro_work); clear_strip(); ext_power_set(false); }
+static void stop_anim(void) { transition_reset(); anim_running = false; k_work_cancel_delayable(&rgb_pro_work); clear_strip(); ext_power_set(false); }
 
 /* ---- Behavior command ---- */
 /* Defined further down, next to the wake handling. */
@@ -517,8 +648,8 @@ int rgb_pro_command(uint8_t cmd, uint8_t param) {
     case RGB_PRO_CMD_TOGGLE:   state.on = !state.on; break;
     case RGB_PRO_CMD_ON:       state.on = true; break;
     case RGB_PRO_CMD_OFF:      state.on = false; break;
-    case RGB_PRO_CMD_EFF_NEXT: state.effect = (state.effect + 1) % RGB_PRO_EFF_NUM; break;
-    case RGB_PRO_CMD_EFF_PREV: state.effect = (state.effect + RGB_PRO_EFF_NUM - 1) % RGB_PRO_EFF_NUM; break;
+    case RGB_PRO_CMD_EFF_NEXT: state.effect = effect_step(state.effect, 1); break;
+    case RGB_PRO_CMD_EFF_PREV: state.effect = effect_step(state.effect, -1); break;
     case RGB_PRO_CMD_HUE_UP:   state.hue = (state.hue + CONFIG_RGB_PRO_HUE_STEP) % 360; break;
     case RGB_PRO_CMD_HUE_DN:   state.hue = (state.hue + 360 - CONFIG_RGB_PRO_HUE_STEP) % 360; break;
     case RGB_PRO_CMD_BRT_UP:   state.brt = MIN(100, state.brt + CONFIG_RGB_PRO_BRT_STEP); break;
@@ -584,6 +715,8 @@ static bool effect_uses_base_hue(enum rgb_pro_effect e) {
     case RGB_PRO_EFF_SPLASH:
     case RGB_PRO_EFF_LAYER_COLOR:
     case RGB_PRO_EFF_COMPLEMENT:
+    case RGB_PRO_EFF_STARLIGHT:
+    case RGB_PRO_EFF_TRAIL:
         return true;
     default:
         return false;
