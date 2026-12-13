@@ -33,10 +33,12 @@
 #include <zmk/ble.h>
 #endif
 
-#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN)
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN) || \
+    IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)
 #include <zmk/battery.h>
 #endif
-#if (IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN)) && \
+#if (IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN) || \
+     IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)) && \
     IS_ENABLED(CONFIG_ZMK_USB)
 #include <zmk/usb.h>
 #define RGBP_USB_POWERED() zmk_usb_is_powered()
@@ -239,6 +241,30 @@ static void status_overlay(void) {
 static void status_overlay(void) {}
 #endif
 
+/* ---- Battery helpers ---- */
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)
+/* Hue sweeps red (0deg) to green (120deg). Anything at or below the floor
+ * stays pure red, so a low battery reads unmistakably as red instead of
+ * drifting into orange. */
+static struct led_rgb battery_colour(uint8_t pct) {
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR)
+    const int floor_pct = CONFIG_RGB_PRO_BATTERY_RED_BELOW;
+#else
+    const int floor_pct = 15;
+#endif
+    uint16_t hue = (pct <= floor_pct)
+        ? 0
+        : (uint16_t)(pct - floor_pct) * 120 / (100 - floor_pct);
+    return rgbp_hsb(hue, 100, 100);
+}
+
+/* Slow breathing between ~30 % and full, 2 s period: "on USB power". */
+static struct led_rgb breathe(struct led_rgb c) {
+    uint8_t s = rgbp_sin8((uint8_t)(k_uptime_get() * 256 / 2000));
+    return rgbp_scale(c, 77 + (uint16_t)s * (255 - 77) / 255);
+}
+#endif
+
 /* ---- Battery level (each half shows its own pack) ---- */
 #if defined(CONFIG_RGB_PRO_BATTERY_INDICATOR) && RGB_PRO_HAS_LAYER_STATE
 static void battery_overlay(void) {
@@ -247,14 +273,7 @@ static void battery_overlay(void) {
     uint8_t pct = zmk_battery_state_of_charge();
     const int count = CONFIG_RGB_PRO_BATTERY_KEY_COUNT;
 
-    /* Hue sweeps red (0deg) to green (120deg). Anything at or below the
-     * floor stays pure red, so a low battery reads unmistakably as red
-     * instead of drifting into orange. */
-    const int floor_pct = CONFIG_RGB_PRO_BATTERY_RED_BELOW;
-    uint16_t hue = (pct <= floor_pct)
-        ? 0
-        : (uint16_t)(pct - floor_pct) * 120 / (100 - floor_pct);
-    struct led_rgb lit = rgbp_hsb(hue, 100, 100);
+    struct led_rgb lit = battery_colour(pct);
 
     /* Bar fill: at least one segment lit while the battery reports > 0. */
     int filled = (pct * count + 99) / 100;
@@ -262,8 +281,7 @@ static void battery_overlay(void) {
 
     /* On USB power (charging) the bar breathes between ~30 % and full. */
     if (RGBP_USB_POWERED()) {
-        uint8_t s = rgbp_sin8((uint8_t)(k_uptime_get() * 256 / 2000)); /* 2 s period */
-        lit = rgbp_scale(lit, 77 + (uint16_t)s * (255 - 77) / 255);
+        lit = breathe(lit);
     }
 
     for (int i = 0; i < count; i++) {
@@ -272,6 +290,16 @@ static void battery_overlay(void) {
 }
 #else
 static void battery_overlay(void) {}
+#endif
+
+/* ---- Charging: one key breathes in the battery colour, on every layer ---- */
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)
+static void battery_charge_overlay(void) {
+    if (!RGBP_USB_POWERED()) return;
+    paint_key(CONFIG_RGB_PRO_BATTERY_CHARGE_KEY, breathe(battery_colour(zmk_battery_state_of_charge())));
+}
+#else
+static void battery_charge_overlay(void) {}
 #endif
 
 /* ---- Low battery warning: on every layer, over any effect ---- */
@@ -294,4 +322,5 @@ void rgbp_render_overlays(void) {
     status_overlay();
     battery_overlay();
     battery_low_overlay();
+    battery_charge_overlay();
 }

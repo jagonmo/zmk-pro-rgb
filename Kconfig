@@ -352,6 +352,21 @@ config RGB_PRO_BATTERY_LOW_KEY
     default 0
     depends on RGB_PRO_BATTERY_LOW_WARN
 
+config RGB_PRO_BATTERY_CHARGE_INDICATOR
+    bool "Charging indicator on one key"
+    default n
+    depends on ZMK_BATTERY_REPORTING && ZMK_USB
+    help
+      While the keyboard is on USB power, one key breathes slowly in the
+      battery colour (red to green by level), on every layer and over any
+      effect. Pairs with RGB_PRO_BATTERY_LOW_WARN on the same key: that
+      one blinks red off USB, this one breathes on USB.
+
+config RGB_PRO_BATTERY_CHARGE_KEY
+    int "Key position of the charging indicator"
+    default 0
+    depends on RGB_PRO_BATTERY_CHARGE_INDICATOR
+
 config RGB_PRO_BATTERY_INDICATOR
     bool "Battery level indicator"
     default n

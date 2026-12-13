@@ -398,6 +398,13 @@ over any effect while the battery is at or below
 `CONFIG_RGB_PRO_BATTERY_LOW_PCT` (default 15) and the keyboard is not on USB
 power.
 
+### Charging
+With `CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR=y`, one key
+(`CONFIG_RGB_PRO_BATTERY_CHARGE_KEY`, default 0) breathes slowly in the battery
+colour (red to green by level) on every layer while the keyboard is on USB
+power. Put it on the same key as the low battery warning to have one battery
+key: blinking red off USB, breathing on USB.
+
 ### Required options
 
 | Overlay  | Also needs                        |
