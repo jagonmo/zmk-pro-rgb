@@ -43,6 +43,9 @@
      IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)) && \
     IS_ENABLED(CONFIG_ZMK_USB)
 #include <zmk/usb.h>
+#include <zmk/event_manager.h>
+#include <zmk/events/usb_conn_state_changed.h>
+#include <zmk/events/battery_state_changed.h>
 #define RGBP_USB_POWERED() zmk_usb_is_powered()
 #else
 #define RGBP_USB_POWERED() false
@@ -244,6 +247,73 @@ static void status_overlay(void) {}
 #endif
 
 /* ---- Battery helpers ---- */
+#if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR) || \
+    IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN)
+/* Level to show. ZMK estimates the charge from the cell voltage, and while
+ * the charger is pushing current that voltage reads high (near 4.2 V, so
+ * ~100 %) whatever the real charge. The TP4056 status pins are not wired, so
+ * on USB power we show an estimate instead: the last level read before USB
+ * was plugged in, rising at a fixed rate (a full charge takes
+ * RGB_PRO_BATTERY_CHARGE_FULL_MIN), never above the voltage reading, which
+ * is an upper bound. Off USB the reading is used as is. */
+#if IS_ENABLED(CONFIG_ZMK_USB)
+static bool on_usb;
+static uint8_t last_off_usb;  /* last level read off USB, 0 = none yet */
+static uint8_t charge_base;   /* level the estimate starts from */
+static int64_t plugged_ms;
+
+/* Events, so plugging in while the lights are off is still timed right. */
+static int battery_usb_listener(const zmk_event_t *eh) {
+    const struct zmk_battery_state_changed *bat = as_zmk_battery_state_changed(eh);
+    if (bat) {
+        if (!on_usb && bat->state_of_charge) last_off_usb = bat->state_of_charge;
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+    const struct zmk_usb_conn_state_changed *usb = as_zmk_usb_conn_state_changed(eh);
+    if (usb) {
+        bool powered = usb->conn_state != ZMK_USB_CONN_NONE;
+        if (powered && !on_usb) {
+            /* ZMK samples the cell every few seconds, so last_off_usb is a
+             * pre-plug value. Booting on USB leaves nothing better than the
+             * (inflated) reading, taken in battery_level(). */
+            charge_base = last_off_usb;
+            plugged_ms = k_uptime_get();
+        }
+        on_usb = powered;
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+ZMK_LISTENER(rgbp_battery_usb, battery_usb_listener);
+ZMK_SUBSCRIPTION(rgbp_battery_usb, zmk_battery_state_changed);
+ZMK_SUBSCRIPTION(rgbp_battery_usb, zmk_usb_conn_state_changed);
+#endif
+
+static uint8_t battery_level(void) {
+    uint8_t pct = zmk_battery_state_of_charge();
+#if IS_ENABLED(CONFIG_ZMK_USB)
+    if (!RGBP_USB_POWERED()) {
+        if (pct) last_off_usb = pct;
+        return pct;
+    }
+    if (!on_usb) { /* event not seen yet (e.g. at boot) */
+        on_usb = true;
+        charge_base = last_off_usb;
+        plugged_ms = k_uptime_get();
+    }
+    if (!charge_base) charge_base = pct; /* booted on USB */
+
+    const int64_t ms_per_pct = (int64_t)CONFIG_RGB_PRO_BATTERY_CHARGE_FULL_MIN * 60000 / 100;
+    int64_t est = charge_base + (k_uptime_get() - plugged_ms) / ms_per_pct;
+    if (est > pct) est = pct;                  /* the voltage reading is an upper bound */
+    if (est < charge_base) est = charge_base;  /* ...but never pulls it below the start */
+    if (est > 100) est = 100;
+    return (uint8_t)est;
+#else
+    return pct;
+#endif
+}
+#endif
+
 #if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_INDICATOR) || IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)
 /* Hue sweeps red (0deg) to green (120deg). Anything at or below the floor
  * stays pure red, so a low battery reads unmistakably as red instead of
@@ -297,7 +367,7 @@ static void battery_overlay(void) {
     if (overlay_layer() != CONFIG_RGB_PRO_BATTERY_LAYER) return;
     if (batt_count < 0) battery_keys_init();
 
-    uint8_t pct = zmk_battery_state_of_charge();
+    uint8_t pct = battery_level();
     const int count = batt_count;
 
     struct led_rgb lit = battery_colour(pct);
@@ -323,7 +393,7 @@ static void battery_overlay(void) {}
 #if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR)
 static void battery_charge_overlay(void) {
     if (!RGBP_USB_POWERED()) return;
-    paint_key(CONFIG_RGB_PRO_BATTERY_CHARGE_KEY, breathe(battery_colour(zmk_battery_state_of_charge())));
+    paint_key(CONFIG_RGB_PRO_BATTERY_CHARGE_KEY, breathe(battery_colour(battery_level())));
 }
 #else
 static void battery_charge_overlay(void) {}
@@ -332,7 +402,7 @@ static void battery_charge_overlay(void) {}
 /* ---- Low battery warning: on every layer, over any effect ---- */
 #if IS_ENABLED(CONFIG_RGB_PRO_BATTERY_LOW_WARN)
 static void battery_low_overlay(void) {
-    uint8_t pct = zmk_battery_state_of_charge();
+    uint8_t pct = battery_level();
     /* 0 means "no reading yet"; on USB it is charging, nothing to warn. */
     if (pct == 0 || pct > CONFIG_RGB_PRO_BATTERY_LOW_PCT || RGBP_USB_POWERED()) return;
     paint_key(CONFIG_RGB_PRO_BATTERY_LOW_KEY, blink(1000) ? RED : OFF);

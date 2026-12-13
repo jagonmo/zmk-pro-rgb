@@ -422,6 +422,14 @@ colour (red to green by level) on every layer while the keyboard is on USB
 power. Put it on the same key as the low battery warning to have one battery
 key: blinking red off USB, breathing on USB.
 
+While charging, the cell voltage reads high (close to full) whatever the real
+charge, and boards without the charger's status pins wired to the MCU cannot
+tell more. On USB power the overlays (bar, charging key) therefore show an
+estimate: the last level read before plugging in, rising by 100 % over
+`CONFIG_RGB_PRO_BATTERY_CHARGE_FULL_MIN` minutes (default 120; roughly
+mAh / charge mA × 60 × 1.2), never above the voltage reading. The level
+reported to the host over Bluetooth is still ZMK's own.
+
 ### Required options
 
 | Overlay  | Also needs                        |
@@ -562,6 +570,7 @@ The dongle side reuses this module's LampArray descriptor and reports from
 | `CONFIG_RGB_PRO_BATTERY_LOW_KEY` | 0      | Key position of the warning       |
 | `CONFIG_RGB_PRO_BATTERY_CHARGE_INDICATOR` | n | On USB power one key breathes, every layer |
 | `CONFIG_RGB_PRO_BATTERY_CHARGE_KEY` | 0   | Key position of the charging indicator |
+| `CONFIG_RGB_PRO_BATTERY_CHARGE_FULL_MIN` | 120 | Minutes for a full charge, for the on-USB estimate |
 | `CONFIG_RGB_PRO_LAMP_ARRAY`     | n       | Windows Dynamic Lighting over USB |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_PITCH_UM` | 19050 | Key pitch reported to Windows (µm) |
 | `CONFIG_RGB_PRO_LAMP_ARRAY_REMOTE` | n | Dynamic Lighting through a receiver dongle (Bluetooth) |
