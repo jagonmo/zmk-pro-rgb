@@ -137,7 +137,9 @@ uint8_t rgbp_sin8(uint8_t theta) {
  * no favourite keep whatever is showing. Saving or clearing flashes the
  * whole board green or red so there is visible confirmation. */
 #if IS_ENABLED(CONFIG_RGB_PRO_FAVORITE)
-#define FAV_VERSION 1
+/* 2: effect ids were reordered into style groups; version-1 favourites
+ * would point at different effects, so they are dropped. */
+#define FAV_VERSION 2
 struct rgb_pro_fav {
     uint8_t version;
     uint8_t effect;
@@ -310,53 +312,40 @@ static void decay_reactive(void) {
 /* ---- Dispatch ---- */
 static void render_current(void) {
     enum rgb_pro_effect e = state.effect;
-    if      (e == RGB_PRO_EFF_STARLIGHT)       rgbp_render_animated(e);
-    else if (e >= RGB_PRO_EFF_TRAIL)           rgbp_render_reactive(e);
-    else if (e >= RGB_PRO_EFF_FLAG)            rgbp_render_extra(e);
-    else if (e >= RGB_PRO_EFF_TYPING_HEATMAP)  rgbp_render_reactive(e);
-    else if (e >= RGB_PRO_EFF_RAINDROPS)       rgbp_render_animated(e);
-    else                                       rgbp_render_base(e);
-}
-
-/* ---- Cycle order ----
- * RGBP_EFF / RGBP_EFR step through the effects in this order: similar looks
- * sit together, so the next effect is a variation of the last one rather
- * than a jump across styles. Effect ids (the enum) never change, because
- * favourites store them in flash; only this table decides the order. */
-static const uint8_t effect_cycle_order[] = {
-    /* Calm: one colour, slow */
-    RGB_PRO_EFF_SOLID, RGB_PRO_EFF_BREATHING, RGB_PRO_EFF_HUE_BREATHING,
-    RGB_PRO_EFF_STARLIGHT, RGB_PRO_EFF_FLAG,
-    /* Gradients from the base hue */
-    RGB_PRO_EFF_BAND_SAT, RGB_PRO_EFF_BAND_VAL,
-    RGB_PRO_EFF_BAND_PINWHEEL_SAT, RGB_PRO_EFF_BAND_PINWHEEL_VAL,
-    RGB_PRO_EFF_BAND_SPIRAL_SAT, RGB_PRO_EFF_BAND_SPIRAL_VAL,
-    /* Rainbow, sweeping across */
-    RGB_PRO_EFF_CYCLE_ALL, RGB_PRO_EFF_CYCLE_LEFT_RIGHT, RGB_PRO_EFF_CYCLE_UP_DOWN,
-    RGB_PRO_EFF_RAINBOW_MOVING_CHEVRON, RGB_PRO_EFF_HUE_WAVE, RGB_PRO_EFF_HUE_PENDULUM,
-    /* Rainbow, round a centre */
-    RGB_PRO_EFF_CYCLE_OUT_IN, RGB_PRO_EFF_CYCLE_OUT_IN_DUAL,
-    RGB_PRO_EFF_CYCLE_PINWHEEL, RGB_PRO_EFF_CYCLE_SPIRAL,
-    RGB_PRO_EFF_RAINBOW_PINWHEELS, RGB_PRO_EFF_RAINBOW_BEACON, RGB_PRO_EFF_DUAL_BEACON,
-    /* Particles */
-    RGB_PRO_EFF_RAINDROPS, RGB_PRO_EFF_JELLYBEAN_RAINDROPS, RGB_PRO_EFF_PIXEL_RAIN,
-    RGB_PRO_EFF_DIGITAL_RAIN, RGB_PRO_EFF_PIXEL_FLOW, RGB_PRO_EFF_PIXEL_FRACTAL,
-    /* Typing */
-    RGB_PRO_EFF_SOLID_REACTIVE_SIMPLE, RGB_PRO_EFF_SOLID_REACTIVE, RGB_PRO_EFF_COMPLEMENT,
-    RGB_PRO_EFF_LAYER_COLOR, RGB_PRO_EFF_SOLID_REACTIVE_CROSS, RGB_PRO_EFF_SPLASH,
-    RGB_PRO_EFF_TRAIL, RGB_PRO_EFF_TYPING_HEATMAP, RGB_PRO_EFF_HEAT_ZONE,
-    RGB_PRO_EFF_WPM_AMBIENT,
-};
-BUILD_ASSERT(ARRAY_SIZE(effect_cycle_order) == RGB_PRO_EFF_NUM,
-             "every effect must appear exactly once in effect_cycle_order");
-
-static enum rgb_pro_effect effect_step(enum rgb_pro_effect cur, int dir) {
-    int pos = 0;
-    for (int i = 0; i < RGB_PRO_EFF_NUM; i++) {
-        if (effect_cycle_order[i] == cur) { pos = i; break; }
+    switch (e) {
+    /* effects_base.c */
+    case RGB_PRO_EFF_SOLID: case RGB_PRO_EFF_BREATHING:
+    case RGB_PRO_EFF_BAND_SAT: case RGB_PRO_EFF_BAND_VAL:
+    case RGB_PRO_EFF_BAND_PINWHEEL_SAT: case RGB_PRO_EFF_BAND_PINWHEEL_VAL:
+    case RGB_PRO_EFF_BAND_SPIRAL_SAT: case RGB_PRO_EFF_BAND_SPIRAL_VAL:
+    case RGB_PRO_EFF_CYCLE_ALL: case RGB_PRO_EFF_CYCLE_LEFT_RIGHT: case RGB_PRO_EFF_CYCLE_UP_DOWN:
+    case RGB_PRO_EFF_RAINBOW_MOVING_CHEVRON:
+    case RGB_PRO_EFF_CYCLE_OUT_IN: case RGB_PRO_EFF_CYCLE_OUT_IN_DUAL:
+    case RGB_PRO_EFF_CYCLE_PINWHEEL: case RGB_PRO_EFF_CYCLE_SPIRAL:
+    case RGB_PRO_EFF_DUAL_BEACON: case RGB_PRO_EFF_RAINBOW_BEACON: case RGB_PRO_EFF_RAINBOW_PINWHEELS:
+        rgbp_render_base(e);
+        break;
+    /* effects_animated.c */
+    case RGB_PRO_EFF_RAINDROPS: case RGB_PRO_EFF_JELLYBEAN_RAINDROPS:
+    case RGB_PRO_EFF_HUE_BREATHING: case RGB_PRO_EFF_HUE_PENDULUM: case RGB_PRO_EFF_HUE_WAVE:
+    case RGB_PRO_EFF_PIXEL_FRACTAL: case RGB_PRO_EFF_PIXEL_FLOW: case RGB_PRO_EFF_PIXEL_RAIN:
+    case RGB_PRO_EFF_STARLIGHT:
+        rgbp_render_animated(e);
+        break;
+    /* effects_reactive.c */
+    case RGB_PRO_EFF_TYPING_HEATMAP: case RGB_PRO_EFF_DIGITAL_RAIN:
+    case RGB_PRO_EFF_SOLID_REACTIVE_SIMPLE: case RGB_PRO_EFF_SOLID_REACTIVE:
+    case RGB_PRO_EFF_SOLID_REACTIVE_CROSS: case RGB_PRO_EFF_SPLASH: case RGB_PRO_EFF_HEAT_ZONE:
+    case RGB_PRO_EFF_TRAIL: case RGB_PRO_EFF_WPM_AMBIENT:
+        rgbp_render_reactive(e);
+        break;
+    /* effects_extra.c */
+    case RGB_PRO_EFF_FLAG: case RGB_PRO_EFF_LAYER_COLOR: case RGB_PRO_EFF_COMPLEMENT:
+        rgbp_render_extra(e);
+        break;
+    case RGB_PRO_EFF_NUM:
+        break;
     }
-    pos = (pos + dir + RGB_PRO_EFF_NUM) % RGB_PRO_EFF_NUM;
-    return (enum rgb_pro_effect)effect_cycle_order[pos];
 }
 
 /* ---- Gamma ----
@@ -648,8 +637,8 @@ int rgb_pro_command(uint8_t cmd, uint8_t param) {
     case RGB_PRO_CMD_TOGGLE:   state.on = !state.on; break;
     case RGB_PRO_CMD_ON:       state.on = true; break;
     case RGB_PRO_CMD_OFF:      state.on = false; break;
-    case RGB_PRO_CMD_EFF_NEXT: state.effect = effect_step(state.effect, 1); break;
-    case RGB_PRO_CMD_EFF_PREV: state.effect = effect_step(state.effect, -1); break;
+    case RGB_PRO_CMD_EFF_NEXT: state.effect = (state.effect + 1) % RGB_PRO_EFF_NUM; break;
+    case RGB_PRO_CMD_EFF_PREV: state.effect = (state.effect + RGB_PRO_EFF_NUM - 1) % RGB_PRO_EFF_NUM; break;
     case RGB_PRO_CMD_HUE_UP:   state.hue = (state.hue + CONFIG_RGB_PRO_HUE_STEP) % 360; break;
     case RGB_PRO_CMD_HUE_DN:   state.hue = (state.hue + 360 - CONFIG_RGB_PRO_HUE_STEP) % 360; break;
     case RGB_PRO_CMD_BRT_UP:   state.brt = MIN(100, state.brt + CONFIG_RGB_PRO_BRT_STEP); break;

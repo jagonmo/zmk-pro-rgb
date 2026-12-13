@@ -214,8 +214,7 @@ rgb_pro_pwr: rgb_pro_pwr {
 | 40 | Typing Speed            | Typing         |
 
 `RGBP_EFF` / `RGBP_EFR` step through them in this order, so the next effect
-is a variation of the one before. (Internally each effect keeps a fixed id,
-because favourites store it; the order is a separate table.)
+is a variation of the one before.
 
 ### Starlight, Trail and Typing Speed
 

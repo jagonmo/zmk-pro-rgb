@@ -59,56 +59,61 @@ void rgbp_sync_status(uint8_t packed);
 /* ---- Central effect enum ----
  * Order defines the cycle order for RGBP_EFF/RGBP_EFR. */
 enum rgb_pro_effect {
-    /* Base (non-reactive) */
+    /* In the order RGBP_EFF / RGBP_EFR step through them, grouped by style so
+     * the next effect is a variation of the one before. Favourites store
+     * these ids: reordering them needs a FAV_VERSION bump in rgb_pro.c so
+     * old favourites are dropped instead of pointing at the wrong effect. */
+
+    /* Calm: one colour, slow */
     RGB_PRO_EFF_SOLID = 0,
     RGB_PRO_EFF_BREATHING,
+    RGB_PRO_EFF_HUE_BREATHING,
+    RGB_PRO_EFF_STARLIGHT,
+    RGB_PRO_EFF_FLAG,
+
+    /* Gradients from the base hue */
     RGB_PRO_EFF_BAND_SAT,
     RGB_PRO_EFF_BAND_VAL,
     RGB_PRO_EFF_BAND_PINWHEEL_SAT,
     RGB_PRO_EFF_BAND_PINWHEEL_VAL,
     RGB_PRO_EFF_BAND_SPIRAL_SAT,
     RGB_PRO_EFF_BAND_SPIRAL_VAL,
+
+    /* Rainbow, sweeping across */
     RGB_PRO_EFF_CYCLE_ALL,
     RGB_PRO_EFF_CYCLE_LEFT_RIGHT,
     RGB_PRO_EFF_CYCLE_UP_DOWN,
     RGB_PRO_EFF_RAINBOW_MOVING_CHEVRON,
+    RGB_PRO_EFF_HUE_WAVE,
+    RGB_PRO_EFF_HUE_PENDULUM,
+
+    /* Rainbow, round a centre */
     RGB_PRO_EFF_CYCLE_OUT_IN,
     RGB_PRO_EFF_CYCLE_OUT_IN_DUAL,
     RGB_PRO_EFF_CYCLE_PINWHEEL,
     RGB_PRO_EFF_CYCLE_SPIRAL,
-    RGB_PRO_EFF_DUAL_BEACON,
-    RGB_PRO_EFF_RAINBOW_BEACON,
     RGB_PRO_EFF_RAINBOW_PINWHEELS,
+    RGB_PRO_EFF_RAINBOW_BEACON,
+    RGB_PRO_EFF_DUAL_BEACON,
 
-    /* Animated (RNG / stateful) */
+    /* Particles */
     RGB_PRO_EFF_RAINDROPS,
     RGB_PRO_EFF_JELLYBEAN_RAINDROPS,
-    RGB_PRO_EFF_HUE_BREATHING,
-    RGB_PRO_EFF_HUE_PENDULUM,
-    RGB_PRO_EFF_HUE_WAVE,
-    RGB_PRO_EFF_PIXEL_FRACTAL,
-    RGB_PRO_EFF_PIXEL_FLOW,
     RGB_PRO_EFF_PIXEL_RAIN,
-
-    /* Reactive (key-triggered) */
-    RGB_PRO_EFF_TYPING_HEATMAP,
     RGB_PRO_EFF_DIGITAL_RAIN,
+    RGB_PRO_EFF_PIXEL_FLOW,
+    RGB_PRO_EFF_PIXEL_FRACTAL,
+
+    /* Typing */
     RGB_PRO_EFF_SOLID_REACTIVE_SIMPLE,
     RGB_PRO_EFF_SOLID_REACTIVE,
+    RGB_PRO_EFF_COMPLEMENT,
+    RGB_PRO_EFF_LAYER_COLOR,
     RGB_PRO_EFF_SOLID_REACTIVE_CROSS,
     RGB_PRO_EFF_SPLASH,
-    RGB_PRO_EFF_HEAT_ZONE,
-
-    /* Custom extras */
-    RGB_PRO_EFF_FLAG,
-    RGB_PRO_EFF_LAYER_COLOR,
-    RGB_PRO_EFF_COMPLEMENT,
-
-    /* Added later. Ids are stored in flash (favourites), so new effects are
-     * appended here and never inserted above; the order you cycle through
-     * them is the separate effect_cycle_order[] table in rgb_pro.c. */
-    RGB_PRO_EFF_STARLIGHT,
     RGB_PRO_EFF_TRAIL,
+    RGB_PRO_EFF_TYPING_HEATMAP,
+    RGB_PRO_EFF_HEAT_ZONE,
     RGB_PRO_EFF_WPM_AMBIENT,
 
     RGB_PRO_EFF_NUM,
